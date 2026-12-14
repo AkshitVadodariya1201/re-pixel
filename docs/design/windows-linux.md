@@ -45,9 +45,11 @@ VectorCraft use the same window, drawing, menus and file dialogs. Most of the ap
   ([start.rs](../../crates/ui-egui/src/start.rs)).
 - **Open and Save windows.** These come from craft-dialogs: Windows' own dialogs, and on Linux the desktop's file
   portal.
-- **Models folder.** It is the shared AI layer's folder in the per-user local settings folder:
-  - Windows: `%LOCALAPPDATA%\ArtCraft\ai`
-  - Linux: `~/.config/ArtCraft/ai`
+- **Models folder.** By default, `models` beside the shared AI layer's folder in the per-user local settings folder;
+  Preferences → Models chooses another, for every Craft app
+  ([decision 0008](../decisions/0008-choosing-the-models-folder.md)):
+  - Windows: `%LOCALAPPDATA%\ArtCraft\models` (the AI folder is `%LOCALAPPDATA%\ArtCraft\ai`)
+  - Linux: `~/.config/ArtCraft/models` (the AI folder is `~/.config/ArtCraft/ai`)
 - **Graphics cards.** The Burn route (General, Web photo, Faces) builds for wgpu, which uses Vulkan or DirectX 12. It
   is registered on those systems but not preferred, because it has never been measured there
   ([hardware-support.md](../hardware-support.md)).

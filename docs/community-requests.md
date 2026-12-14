@@ -16,6 +16,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 | [2](#2-heavier-models-for-cards-with-a-lot-of-memory) | Heavier models for cards with a lot of memory | Models | 2026-12-11, Reddit | New |
 | [3](#3-a-background-mode-that-leaves-room-for-other-programs) | A background mode that leaves room for other programs | Graphics cards | 2026-12-11, Reddit | New |
 | [4](#4-a-flatpak-for-linux) | A Flatpak for Linux | Linux | 2026-12-11 | Planned |
+| [5](#5-choose-where-models-are-installed) | Choose where models are installed | Models | by many people | In progress |
 
 ## 1. Choose which graphics card runs the models
 
@@ -76,6 +77,21 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
   - a Flatpak manifest, built and tested in CI like the other packages, then Flathub's review.
 - **Code:** `packaging/linux/`, and the window's app id (`APP_ID` in `crates/ui-egui/src/app.rs`).
 - **Status:** Planned.
+
+## 5. Choose where models are installed
+
+- **Asked:** by many people, mostly with a small system drive; where each asked was not recorded.
+- **What they want:** to keep the models on another disk. Fine detail alone needs about 13 GB free while it installs
+  and keeps 4.2 GB.
+- **Today:** a folder chosen in Preferences → Models, or with `repixel-cli models folder DIR`, takes downloads and
+  installs from then on. It is the shared AI layer's download folder, so the other Craft apps use it too. Models
+  installed before stay where they are and keep working; RePixel lists them and never copies one a second time
+  ([decision 0008](decisions/0008-choosing-the-models-folder.md)).
+- **What it would take:** done on the branch `models-folder`, waiting to be merged and released. Moving models
+  already installed to the new folder, with progress, could come later.
+- **Code:** `crates/inference/src/folder.rs`, `crates/ui-egui/src/preferences.rs`, and the `models.folder`,
+  `models.set_folder` and `models.reset_folder` commands in `crates/engine`.
+- **Status:** In progress.
 
 ## Adding a request
 

@@ -164,3 +164,26 @@ fn a_batch_enhances_and_saves_every_image() {
     assert!(jobs.iter().all(|j| j["state"]["state"] == "finished"), "{last}");
     assert_eq!(std::fs::read_dir(out_dir.path()).unwrap().count(), 2);
 }
+
+/// The models folder is chosen from the command line, kept in the shared store for the next run (and every Craft app),
+/// and set back to the default.
+#[test]
+fn the_models_folder_is_chosen_kept_for_the_next_run_and_set_back() {
+    let store = tempfile::tempdir().unwrap();
+    let json = |out: &str| serde_json::from_str::<serde_json::Value>(out.trim()).unwrap();
+    let (code, out, err) = cli_in(store.path(), &["--json", "models", "folder"]);
+    assert_eq!(code, 0, "{err}");
+    let default = json(&out)["default"].as_str().unwrap().to_owned();
+    assert_eq!(json(&out)["folder"], default.as_str(), "nothing chosen: the default");
+    let big = store.path().join("big disk").join("AI models");
+    let (code, _, err) = cli_in(store.path(), &["models", "folder", big.to_str().unwrap()]);
+    assert_eq!(code, 0, "{err}");
+    let (_, out, _) = cli_in(store.path(), &["--json", "models", "folder"]);
+    let now = json(&out);
+    assert_eq!(now["chosen"], true, "{now}");
+    assert!(now["folder"].as_str().is_some_and(|f| f.ends_with("AI models")), "the next run reads it back: {now}");
+    let (code, out, _) = cli_in(store.path(), &["--json", "models", "folder", "--default"]);
+    assert_eq!(code, 0);
+    assert_eq!(json(&out)["folder"], default.as_str());
+    assert!(big.is_dir(), "the folder chosen before is left as it is");
+}
