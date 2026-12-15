@@ -61,7 +61,8 @@ memory only, which is what to use for experiments and automated runs.
   file a failure.
 - `CRAFT_AI_DIR=/some/folder` moves the shared AI folder (the store and the installed models) for an isolated
   session, so experiments never touch the real shared store. `repixel-cli --ai-store FILE` does the same for one
-  store file.
+  store file. The models folder people choose (Preferences → Models, `repixel-cli models folder`) is kept in that
+  store, so an isolated session has its own; with none chosen, models go into `models` beside the store.
 - Two routes run the model: Burn on the graphics card (preferred on macOS) and Candle on the processor. `repixel-cli
   models status` says which one RePixel uses. Installing the model again moves an earlier processor-route install to
   the graphics card. `REPIXEL_DEVICES=cpu`, `gpu` or `both` chooses the devices of the Candle route, for measuring

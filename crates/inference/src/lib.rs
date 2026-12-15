@@ -18,6 +18,7 @@ mod card;
 mod download;
 mod faces;
 mod feature;
+mod folder;
 mod room;
 mod tile;
 
@@ -30,6 +31,7 @@ pub use feature::{
     face_feature, repair_feature, text_feature, upscale_feature, web_photo_feature,
 };
 pub use feature::{FINE_DETAIL_LABEL, FINE_DETAIL_Q8_BYTES, FINE_DETAIL_REVISION, fine_detail_feature};
+pub use folder::{InstalledElsewhere, ModelsFolder};
 pub use repixel_core::UpscaleModel;
 pub use room::{FINE_DETAIL_MIN_CARD_MEMORY, FINE_DETAIL_MIN_MEMORY, Room, UnreadCard};
 pub use tile::{TileJob, TilePoll};
@@ -215,20 +217,21 @@ pub struct Inference {
     repair: Role,
     faces: Role,
     fine_detail: Role,
-    /// The shared store file, for installs.
+    /// The shared store file, for installs and the models folder chosen in it.
     store: PathBuf,
-    /// Where installed weights go.
-    models: PathBuf,
+    /// The models folder when none is chosen in the shared store (the one the shared layer suggests); also where the
+    /// acceptance of an unread graphics card is kept, whichever folder models go to ([`folder`]).
+    default_models: PathBuf,
 }
 
 impl Inference {
     /// The usual setup: the shared store at its standard per-OS location (shared with the other Craft apps and
-    /// the launcher), keys from the standard secret chain, installed models in the shared models folder. Touches
-    /// no network.
+    /// the launcher), keys from the standard secret chain, installed models in the models folder chosen in it, or the
+    /// suggested one. Touches no network.
     pub fn standard() -> Result<Self, InferenceError> {
         let app = AppId::new(APP_ID).map_err(|e| InferenceError::Setup(e.to_string()))?;
         let store = craft_ai_native::paths::store_path().ok_or_else(|| InferenceError::Setup("this system reports no settings folder".to_owned()))?;
-        let models =
+        let default_models =
             craft_ai_native::paths::suggested_models_dir().ok_or_else(|| InferenceError::Setup("this system reports no settings folder".to_owned()))?;
         let client = AiClient::standard(app.clone()).map_err(|e| InferenceError::Setup(e.to_string()))?.with_factory(factory());
         Ok(Inference {
@@ -244,16 +247,17 @@ impl Inference {
             faces: face_role()?,
             fine_detail: fine_detail_role()?,
             store,
-            models,
+            default_models,
         })
     }
 
     /// A client over the shared store file at `store`, with secrets read only from the environment and installed
-    /// models in `models` beside it: for tests, the CLI's `--ai-store` and isolated sessions.
+    /// models in the folder chosen in that store, or `models` beside it: for tests, the CLI's `--ai-store` and
+    /// isolated sessions.
     pub fn with_store(store: impl Into<PathBuf>) -> Result<Self, InferenceError> {
         let app = AppId::new(APP_ID).map_err(|e| InferenceError::Setup(e.to_string()))?;
         let store = store.into();
-        let models = store.parent().map_or_else(|| PathBuf::from("models"), |p| p.join("models"));
+        let default_models = store.parent().map_or_else(|| PathBuf::from("models"), |p| p.join("models"));
         let client = AiClient::new(app.clone(), SharedStore::new(&store), Arc::new(EnvStore::new())).with_factory(factory());
         Ok(Inference {
             app,
@@ -268,7 +272,7 @@ impl Inference {
             faces: face_role()?,
             fine_detail: fine_detail_role()?,
             store,
-            models,
+            default_models,
         })
     }
 
@@ -288,7 +292,7 @@ impl Inference {
     /// Whether `model` can run now, as the shared client resolves its tool. Fine detail is unavailable where this
     /// computer does not meet its requirements, whatever the shared store holds ([`room`]).
     pub fn status(&self, model: UpscaleModel) -> UpscaleStatus {
-        if let Some(reason) = refused_here(model, &self.models) {
+        if let Some(reason) = refused_here(model, &self.default_models) {
             return UpscaleStatus::Unavailable { reason };
         }
         match self.client.status(self.role(model)) {
@@ -326,13 +330,19 @@ impl Inference {
     /// Installs the compression-repair model from its published file (checked against it): kept in the models folder,
     /// checked by loading it on the graphics card, and registered for its own tool.
     pub fn install_repair(&self, file: &Path) -> Result<Downloaded, InferenceError> {
+        self.install_repair_in(file, &self.models_for_writing()?)
+    }
+
+    /// [`Inference::install_repair`] into the models folder `models`.
+    pub(crate) fn install_repair_in(&self, file: &Path, models: &Path) -> Result<Downloaded, InferenceError> {
         let install = |e: String| InferenceError::Install(e);
         let published = download::files(Downloadable::Repair)?.into_iter().next().ok_or_else(|| install("the repair tool lists no file".to_owned()))?;
         download::check(file, &published)?;
         if !repixel_upscale_burn::graphics_card_answers() {
             return Err(install("compression repair needs a graphics card, and none answered".to_owned()));
         }
-        let folder = self.models.join(WEIGHTS_FOLDER);
+        self.refuse_second_copy(Downloadable::Repair, models)?;
+        let folder = models.join(WEIGHTS_FOLDER);
         std::fs::create_dir_all(&folder).map_err(|e| install(format!("the models folder could not be made: {}", e.kind())))?;
         let weights = std::path::absolute(folder.join(REPAIR_FILE)).map_err(|e| install(e.kind().to_string()))?;
         if std::path::absolute(file).ok().as_deref() != Some(weights.as_path()) {
@@ -360,19 +370,21 @@ impl Inference {
     /// folder, which is checked in turn, loaded once on the graphics card and registered for its own tool. A copy
     /// outside the models folder is left where it is; RePixel's own downloaded copy is deleted once converted.
     pub fn install_fine_detail(&self, transformer: &Path) -> Result<Downloaded, InferenceError> {
-        self.install_fine_detail_from(transformer, false)
+        self.install_fine_detail_in(transformer, false, &self.models_for_writing()?)
     }
 
-    /// [`Inference::install_fine_detail`]; `checked`: the files were checked as they were downloaded.
-    pub(crate) fn install_fine_detail_from(&self, transformer: &Path, checked: bool) -> Result<Downloaded, InferenceError> {
+    /// [`Inference::install_fine_detail`] into the models folder `models`; `checked`: the files were checked as they
+    /// were downloaded. The free disk is read where `models` is.
+    pub(crate) fn install_fine_detail_in(&self, transformer: &Path, checked: bool, models: &Path) -> Result<Downloaded, InferenceError> {
         use repixel_upscale_diffusion::{QUANTIZED_FILE, TRANSFORMER_FILE};
         let install = |e: String| InferenceError::Install(e);
-        let folder = self.models.join(WEIGHTS_FOLDER);
+        self.refuse_second_copy(Downloadable::Upscaler(UpscaleModel::FineDetail), models)?;
+        let folder = models.join(WEIGHTS_FOLDER);
         std::fs::create_dir_all(&folder).map_err(|e| install(format!("the models folder could not be made: {}", e.kind())))?;
         let q8 = std::path::absolute(folder.join(QUANTIZED_FILE)).map_err(|e| install(e.kind().to_string()))?;
         let converted = download::check(&q8, &feature::fine_detail_q8_file()).is_ok();
         let writes = if converted { 0 } else { FINE_DETAIL_Q8_BYTES };
-        room::fine_detail_fits(&room::Computer::this_one(Some(&self.models)), room::free_disk(&folder), writes).map_err(install)?;
+        room::fine_detail_fits(&room::Computer::this_one(Some(&self.default_models)), room::free_disk(&folder), writes).map_err(install)?;
         if !repixel_upscale_diffusion::graphics_card_answers() {
             let card = if cfg!(target_os = "macos") { "a Mac's graphics card" } else { "a graphics card" };
             return Err(install(format!("Fine detail needs {card}, and none answered")));
@@ -604,6 +616,11 @@ impl Inference {
     /// folder, without executing it) or an already converted `.safetensors`. Checks that it is the network before
     /// registering it with the shared client. The role is bound to it only if nothing else was chosen.
     pub fn install_upscaler(&self, file: &Path) -> Result<Installed, InferenceError> {
+        self.install_upscaler_in(file, &self.models_for_writing()?)
+    }
+
+    /// [`Inference::install_upscaler`] into the models folder `models`.
+    pub(crate) fn install_upscaler_in(&self, file: &Path, models: &Path) -> Result<Installed, InferenceError> {
         let extension = file.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
         if download::files(Downloadable::Repair)?.first().is_some_and(|f| download::check(file, f).is_ok()) {
             return Err(InferenceError::Install(
@@ -612,31 +629,32 @@ impl Inference {
         }
         // A file a model's download fetches is that model; any other is told apart by what it holds.
         match download::pinned_upscaler(file) {
-            Some(UpscaleModel::WebPhoto) => return self.install_web_photo(file),
-            Some(UpscaleModel::Text) => return self.install_text(file),
-            Some(UpscaleModel::Photo) => return self.install_photo(file),
-            Some(UpscaleModel::PhotoFast) => return self.install_photo_fast(file),
-            Some(UpscaleModel::Art) => return self.install_srvgg(UpscaleModel::Art, file),
-            Some(UpscaleModel::General) => return self.install_srvgg(UpscaleModel::General, file),
+            Some(UpscaleModel::WebPhoto) => return self.install_web_photo(file, models),
+            Some(UpscaleModel::Text) => return self.install_text(file, models),
+            Some(UpscaleModel::Photo) => return self.install_photo(file, models),
+            Some(UpscaleModel::PhotoFast) => return self.install_photo_fast(file, models),
+            Some(UpscaleModel::Art) => return self.install_srvgg(UpscaleModel::Art, file, models),
+            Some(UpscaleModel::General) => return self.install_srvgg(UpscaleModel::General, file, models),
             Some(UpscaleModel::FineDetail) => {
-                let done = self.install_fine_detail(file)?;
-                let weights = self.models.join(WEIGHTS_FOLDER).join(repixel_upscale_diffusion::QUANTIZED_FILE);
+                let done = self.install_fine_detail_in(file, false, models)?;
+                let weights = models.join(WEIGHTS_FOLDER).join(repixel_upscale_diffusion::QUANTIZED_FILE);
                 return Ok(Installed { which: UpscaleModel::FineDetail, model: done.model, weights, bound: done.bound });
             }
             None => {}
         }
         if extension.as_deref() == Some("safetensors") && repixel_upscale_burn::Kind::of_file(file) == Some(repixel_upscale_burn::Kind::Dat) {
-            return self.install_photo(file);
+            return self.install_photo(file, models);
         }
         if extension.as_deref() == Some("safetensors") && repixel_upscale_burn::Kind::of_file(file) == Some(repixel_upscale_burn::Kind::RealPlksr) {
-            return self.install_web_photo(file);
+            return self.install_web_photo(file, models);
         }
-        self.install_srvgg(UpscaleModel::General, file)
+        self.install_srvgg(UpscaleModel::General, file, models)
     }
 
     /// Installs a compact Real-ESRGAN network (the General or the art model) from its checkpoint (converted into the
-    /// models folder without executing it) or a converted safetensors file, on both routes.
-    fn install_srvgg(&self, which: UpscaleModel, file: &Path) -> Result<Installed, InferenceError> {
+    /// models folder `models` without executing it) or a converted safetensors file, registered where it is, on both
+    /// routes.
+    fn install_srvgg(&self, which: UpscaleModel, file: &Path, models: &Path) -> Result<Installed, InferenceError> {
         let install = |e: String| InferenceError::Install(e);
         let extension = file.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
         let (weights_file, label, feature) = match which {
@@ -645,7 +663,8 @@ impl Inference {
         };
         let weights = match extension.as_deref() {
             Some("pth") => {
-                let folder = self.models.join(WEIGHTS_FOLDER);
+                self.refuse_second_copy(Downloadable::Upscaler(which), models)?;
+                let folder = models.join(WEIGHTS_FOLDER);
                 std::fs::create_dir_all(&folder).map_err(|e| install(format!("the models folder could not be made: {}", e.kind())))?;
                 let out = folder.join(weights_file);
                 repixel_upscale_candle::pth_to_safetensors(file, &out).map_err(|e| install(e.to_string()))?;
@@ -660,7 +679,7 @@ impl Inference {
         };
         let weights = std::path::absolute(&weights).map_err(|e| install(e.kind().to_string()))?;
         if which == UpscaleModel::General {
-            self.install_weak_denoise(file, &weights)?;
+            self.install_weak_denoise(file, &weights, models)?;
         }
         let feature = feature.map_err(install)?;
         // Both routes read the same file. The preferred one is registered first, so it is the one bound when the tool
@@ -695,14 +714,14 @@ impl Inference {
     }
 
     /// Converts the General model's weak-denoise sibling beside its installed `weights` when its published checkpoint
-    /// is beside the `source` file or already in the models folder (the download fetches both). Without it the denoise
-    /// strength stays at the model as published.
-    fn install_weak_denoise(&self, source: &Path, weights: &Path) -> Result<(), InferenceError> {
+    /// is beside the `source` file or already in the models folder `models` (the download fetches both). Without it the
+    /// denoise strength stays at the model as published.
+    fn install_weak_denoise(&self, source: &Path, weights: &Path, models: &Path) -> Result<(), InferenceError> {
         let install = |e: String| InferenceError::Install(e);
         let Some(file) = download::files(Downloadable::Upscaler(UpscaleModel::General))?.into_iter().find(|f| f.filename == feature::WEAK_DENOISE_FILE) else {
             return Ok(());
         };
-        let candidates = [source.with_file_name(&file.filename), self.models.join(&file.folder).join(&file.filename)];
+        let candidates = [source.with_file_name(&file.filename), models.join(&file.folder).join(&file.filename)];
         let Some(pth) = candidates.into_iter().find(|p| download::check(p, &file).is_ok()) else { return Ok(()) };
         let out = weights.with_file_name(repixel_upscale_candle::WEAK_DENOISE_WEIGHTS);
         repixel_upscale_candle::pth_to_safetensors(&pth, &out).map_err(|e| install(format!("{}: {e}", file.filename)))?;
@@ -711,12 +730,13 @@ impl Inference {
 
     /// Installs the text model from its checkpoint: converted into the models folder (without executing it), checked
     /// by loading it on the graphics card, and registered for its own tool.
-    fn install_text(&self, file: &Path) -> Result<Installed, InferenceError> {
+    fn install_text(&self, file: &Path, models: &Path) -> Result<Installed, InferenceError> {
         let install = |e: String| InferenceError::Install(e);
         if !repixel_upscale_burn::graphics_card_answers() {
             return Err(install("the text model needs a graphics card, and none answered".to_owned()));
         }
-        let folder = self.models.join(WEIGHTS_FOLDER);
+        self.refuse_second_copy(Downloadable::Upscaler(UpscaleModel::Text), models)?;
+        let folder = models.join(WEIGHTS_FOLDER);
         std::fs::create_dir_all(&folder).map_err(|e| install(format!("the models folder could not be made: {}", e.kind())))?;
         let weights = std::path::absolute(folder.join(TEXT_WEIGHTS_FILE)).map_err(|e| install(e.kind().to_string()))?;
         // The converter writes the checkpoint's tensors as they are; the runner checks every name and shape on load.
@@ -729,12 +749,13 @@ impl Inference {
 
     /// Installs the faster photo model from its checkpoint: converted into the models folder (without executing it),
     /// checked by loading it on the graphics card, and registered for its own tool.
-    fn install_photo_fast(&self, file: &Path) -> Result<Installed, InferenceError> {
+    fn install_photo_fast(&self, file: &Path, models: &Path) -> Result<Installed, InferenceError> {
         let install = |e: String| InferenceError::Install(e);
         if !repixel_upscale_burn::graphics_card_answers() {
             return Err(install("the photo model needs a graphics card, and none answered".to_owned()));
         }
-        let folder = self.models.join(WEIGHTS_FOLDER);
+        self.refuse_second_copy(Downloadable::Upscaler(UpscaleModel::PhotoFast), models)?;
+        let folder = models.join(WEIGHTS_FOLDER);
         std::fs::create_dir_all(&folder).map_err(|e| install(format!("the models folder could not be made: {}", e.kind())))?;
         let weights = std::path::absolute(folder.join(feature::PHOTO_FAST_WEIGHTS_FILE)).map_err(|e| install(e.kind().to_string()))?;
         // The converter writes the checkpoint's tensors as they are; the runner checks every name and shape on load.
@@ -749,13 +770,14 @@ impl Inference {
 
     /// Installs a DAT safetensors file as the photo model: checked by loading it on the graphics card, copied into
     /// the shared models folder and registered for its own tool.
-    fn install_photo(&self, file: &Path) -> Result<Installed, InferenceError> {
+    fn install_photo(&self, file: &Path, models: &Path) -> Result<Installed, InferenceError> {
         let install = |e: String| InferenceError::Install(e);
         if !repixel_upscale_burn::graphics_card_answers() {
             return Err(install("the photo model needs a graphics card, and none answered".to_owned()));
         }
         repixel_upscale_burn::LoadedBurn::load_as(file, repixel_upscale_burn::Kind::Dat).map_err(|e| install(e.to_string()))?;
-        let folder = self.models.join(WEIGHTS_FOLDER);
+        self.refuse_second_copy(Downloadable::Upscaler(UpscaleModel::Photo), models)?;
+        let folder = models.join(WEIGHTS_FOLDER);
         std::fs::create_dir_all(&folder).map_err(|e| install(format!("the models folder could not be made: {}", e.kind())))?;
         let weights = std::path::absolute(folder.join(feature::PHOTO_FILE)).map_err(|e| install(e.kind().to_string()))?;
         if std::path::absolute(file).ok().as_deref() != Some(weights.as_path()) {
@@ -772,13 +794,14 @@ impl Inference {
 
     /// Installs a RealPLKSR safetensors file as the web-photo model: checked by loading it on the graphics card,
     /// copied into the shared models folder (beside the General model) and registered for its own tool.
-    fn install_web_photo(&self, file: &Path) -> Result<Installed, InferenceError> {
+    fn install_web_photo(&self, file: &Path, models: &Path) -> Result<Installed, InferenceError> {
         let install = |e: String| InferenceError::Install(e);
         if !repixel_upscale_burn::graphics_card_answers() {
             return Err(install("the web-photo model needs a graphics card, and none answered".to_owned()));
         }
         repixel_upscale_burn::LoadedBurn::load_as(file, repixel_upscale_burn::Kind::RealPlksr).map_err(|e| install(e.to_string()))?;
-        let folder = self.models.join(WEIGHTS_FOLDER);
+        self.refuse_second_copy(Downloadable::Upscaler(UpscaleModel::WebPhoto), models)?;
+        let folder = models.join(WEIGHTS_FOLDER);
         std::fs::create_dir_all(&folder).map_err(|e| install(format!("the models folder could not be made: {}", e.kind())))?;
         let weights = std::path::absolute(folder.join(WEB_PHOTO_FILE)).map_err(|e| install(e.kind().to_string()))?;
         if std::path::absolute(file).ok().as_deref() != Some(weights.as_path()) {
@@ -815,7 +838,7 @@ impl Inference {
         denoise: Option<f32>,
         creativity: Option<u32>,
     ) -> Result<TileJob, InferenceError> {
-        if let Some(reason) = refused_here(model, &self.models) {
+        if let Some(reason) = refused_here(model, &self.default_models) {
             return Err(InferenceError::Run(reason));
         }
         if u64::from(w) * u64::from(h) > self.tiling(model).max_pixels {

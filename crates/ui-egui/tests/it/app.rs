@@ -189,6 +189,44 @@ fn preferences_opens_with_its_pages_and_settings() {
     }
 }
 
+/// Preferences → Models shows the folder models download to and what the choice means; a folder typed and applied is
+/// where models go from then on, by keyboard, and Reset Section brings the default back.
+#[test]
+fn preferences_chooses_the_models_folder_and_goes_back_to_the_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let inference = repixel_inference::Inference::with_store(dir.path().join("ai").join("connections.json")).unwrap();
+    let default = inference.models_folder().unwrap().default;
+    let (mut fixture, app) = window_over(Services::standard(Some(inference)), None);
+    let folder_now = |app: &Shared| match app.borrow_mut().as_mut().unwrap().engine_query(Command::ModelsFolder) {
+        Ok(repixel_engine::Outcome::ModelsFolder { folder, chosen, .. }) => (folder, chosen),
+        other => panic!("{other:?}"),
+    };
+    run(&app, AppCommands::Preferences);
+    settle_until(&mut fixture, |t| t.iter().any(|s| s == "Models"));
+    let page = fixture.by_label("Models").expect("Preferences has a Models page");
+    fixture.click(&page).settle();
+    let shown = texts(&fixture);
+    assert!(shown.iter().any(|t| t.contains("installed models stay where they are")), "what the choice means: {shown:?}");
+    let chosen = dir.path().join("big disk");
+    let field = fixture.by_label("Models folder").expect("the folder field is named by its label");
+    fixture.click(&field).settle();
+    // Tab commits the field (Enter would press OK, which applies and closes the window).
+    fixture.type_text(&chosen.to_string_lossy()).key(craft::egui::Key::Tab, craft::egui::Modifiers::NONE).settle();
+    assert!(!folder_now(&app).1, "nothing changes before Apply");
+    let apply = fixture.by_label("Apply").expect("Apply");
+    fixture.click(&apply).settle();
+    let (folder, is_chosen) = folder_now(&app);
+    assert!(is_chosen && folder.ends_with("big disk"), "{folder:?}");
+    assert!(texts(&fixture).iter().any(|t| t.starts_with("Models download to")), "the change is said");
+    let reset = fixture.by_label("Reset Section").expect("a way back to the default");
+    fixture.click(&reset).settle();
+    let apply = fixture.by_label("Apply").expect("Apply");
+    fixture.click(&apply).settle();
+    let (folder, is_chosen) = folder_now(&app);
+    assert!(!is_chosen && folder == default, "{folder:?}");
+    assert!(chosen.is_dir(), "the folder chosen before is left as it is");
+}
+
 #[test]
 fn about_names_the_app_and_its_version() {
     let (mut fixture, app) = window();

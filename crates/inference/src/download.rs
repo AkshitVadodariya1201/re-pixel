@@ -117,11 +117,12 @@ pub fn download_terms(what: Downloadable) -> Result<Download, InferenceError> {
 /// What installing `what` needs of this computer where the models folder is not known: every file fetched, and the
 /// free disk not read. [`Inference::download_room`] knows the folder.
 pub fn download_room(what: Downloadable) -> Result<Option<crate::Room>, InferenceError> {
-    room_in(what, None)
+    room_in(what, None, None)
 }
 
-/// [`download_room`] for the models folder `models` when known: the files already there are not counted.
-fn room_in(what: Downloadable, models: Option<&Path>) -> Result<Option<crate::Room>, InferenceError> {
+/// [`download_room`] for the models folder `models` when known: the files already there are not counted, and the free
+/// disk is read where it is. `home` is the default models folder, where an unread graphics card's acceptance is kept.
+fn room_in(what: Downloadable, models: Option<&Path>, home: Option<&Path>) -> Result<Option<crate::Room>, InferenceError> {
     if what != Downloadable::Upscaler(UpscaleModel::FineDetail) {
         return Ok(None);
     }
@@ -132,7 +133,9 @@ fn room_in(what: Downloadable, models: Option<&Path>) -> Result<Option<crate::Ro
     let fetched = |f: &&ModelFile| !(converted && f.filename == repixel_upscale_diffusion::TRANSFORMER_FILE) && !there(f);
     let writes = files(what)?.iter().filter(fetched).map(|f| f.size_bytes).sum::<u64>() + if converted { 0 } else { FINE_DETAIL_Q8_BYTES };
     let free = models.and_then(crate::room::free_disk);
-    Ok(Some(crate::room::fine_detail_room(&crate::room::Computer::this_one(models), free, writes)))
+    let mut room = crate::room::fine_detail_room(&crate::room::Computer::this_one(home), free, writes);
+    room.folder = models.map(Path::to_path_buf);
+    Ok(Some(room))
 }
 
 /// The upscale model whose download fetches the file at `path` as its main file (the same size and SHA-256), if any.
@@ -189,10 +192,22 @@ pub(crate) fn check(path: &Path, file: &ModelFile) -> Result<(), InferenceError>
 
 impl Inference {
     /// What installing `what` needs of this computer, for a model that needs more than room for its files: the
-    /// fine-detail model's free disk while it converts, its memory and, on a PC, its graphics card's. `None` for the
-    /// others.
+    /// fine-detail model's free disk while it converts, on the disk of the folder models go into now, its memory and,
+    /// on a PC, its graphics card's. `None` for the others. Refused, with the reason, while a chosen folder is missing.
     pub fn download_room(&self, what: Downloadable) -> Result<Option<crate::Room>, InferenceError> {
-        room_in(what, Some(&self.models))
+        if what != Downloadable::Upscaler(UpscaleModel::FineDetail) {
+            return Ok(None);
+        }
+        let now = self.models_folder()?;
+        if now.missing {
+            let mut room = room_in(what, None, Some(&self.default_models))?;
+            if let Some(room) = room.as_mut() {
+                room.folder = Some(now.folder);
+                room.refusal = Some(crate::folder::MISSING.to_owned());
+            }
+            return Ok(room);
+        }
+        room_in(what, Some(&now.folder), Some(&self.default_models))
     }
 
     /// Accepts, at the person's own risk, installing and running the fine-detail model on this PC's graphics card
@@ -201,7 +216,7 @@ impl Inference {
     /// accept: on a Mac or Linux, where no card answered, and where the card's memory was read (too little is refused
     /// outright).
     pub fn accept_unread_card(&self) -> Result<(), InferenceError> {
-        let computer = crate::room::Computer::this_one(Some(&self.models));
+        let computer = crate::room::Computer::this_one(Some(&self.default_models));
         let Some(name) = computer.unread_card() else {
             let why = match &computer.card {
                 _ if computer.system != crate::room::System::Windows => "it is asked only on a Windows PC".to_owned(),
@@ -210,37 +225,42 @@ impl Inference {
             };
             return Err(InferenceError::Install(format!("there is no unread graphics card to accept: {why}")));
         };
-        crate::card::set_accepted_card(&self.models, Some(name))
+        crate::card::set_accepted_card(&self.default_models, Some(name))
             .map_err(|e| InferenceError::Install(format!("the acceptance could not be recorded: {}", e.kind())))
     }
 
-    /// Whether `what` is the fine-detail model and RePixel's 8-bit file is already in place and correct.
-    fn fine_detail_converted(&self, what: Downloadable) -> bool {
+    /// Whether `what` is the fine-detail model and RePixel's 8-bit file is already in place and correct in the models
+    /// folder `models`.
+    fn fine_detail_converted(what: Downloadable, models: &Path) -> bool {
         let q8 = fine_detail_q8_file();
-        what == Downloadable::Upscaler(UpscaleModel::FineDetail) && check(&self.models.join(&q8.folder).join(&q8.filename), &q8).is_ok()
+        what == Downloadable::Upscaler(UpscaleModel::FineDetail) && check(&models.join(&q8.folder).join(&q8.filename), &q8).is_ok()
     }
 
     /// Downloads `what`'s files from their publishers into the models folder, checks each against its size and
     /// SHA-256, and installs the model (as [`Inference::install_upscaler`] or [`Inference::install_faces_from`]).
-    /// Refused unless `accepted` when a file's terms must be accepted (the face model's). Files already there and
-    /// correct are not fetched again. `progress(done, total)` is in bytes over every file.
+    /// Refused unless `accepted` when a file's terms must be accepted (the face model's), while a chosen models folder
+    /// is missing, and while the model is installed and in use from another folder ([`Inference::check_download`]).
+    /// The folder is read once, here, and used to the end. Files already there and correct are not fetched again.
+    /// `progress(done, total)` is in bytes over every file.
     pub fn download(&self, what: Downloadable, accepted: bool, cancel: &AtomicBool, progress: &mut dyn FnMut(u64, u64)) -> Result<Downloaded, InferenceError> {
         let files = files(what)?;
         if files.iter().any(|f| f.licence.accept_required) && !accepted {
             return Err(InferenceError::Install("accept the model's terms before downloading it".to_owned()));
         }
-        if let Some(refusal) = self.download_room(what)?.and_then(|room| room.refusal) {
+        let models = self.models_for_writing()?;
+        self.refuse_second_copy(what, &models)?;
+        if let Some(refusal) = room_in(what, Some(&models), Some(&self.default_models))?.and_then(|room| room.refusal) {
             return Err(InferenceError::Install(refusal));
         }
         // Fine detail: once RePixel's 8-bit file is in place the 7.9 GB original is not needed (nor kept) again.
-        let converted = self.fine_detail_converted(what);
+        let converted = Inference::fine_detail_converted(what, &models);
         let skip = |file: &ModelFile| converted && file.filename == repixel_upscale_diffusion::TRANSFORMER_FILE;
         let total: u64 = files.iter().filter(|f| !skip(f)).map(|f| f.size_bytes).sum();
         let downloader = ModelDownloader::new(ModelDownloadConfig::default());
         let mut before = 0u64;
         let mut first = None;
         for file in &files {
-            let folder = self.models.join(&file.folder);
+            let folder = models.join(&file.folder);
             std::fs::create_dir_all(&folder).map_err(|e| InferenceError::Install(format!("the models folder could not be made: {}", e.kind())))?;
             let path = folder.join(&file.filename);
             if !skip(file) && check(&path, file).is_err() {
@@ -266,12 +286,12 @@ impl Inference {
         match what {
             Downloadable::Faces => {
                 let face = first.with_file_name(FACE_FILE);
-                self.install_faces_from(&face).map(|i| Downloaded { model: i.model, bound: i.bound })
+                self.install_faces_in(&face, &models).map(|i| Downloaded { model: i.model, bound: i.bound })
             }
             // Refused before anything is fetched on a computer with too little memory or disk (above).
-            Downloadable::Upscaler(UpscaleModel::FineDetail) => self.install_fine_detail_from(&first, true),
-            Downloadable::Upscaler(_) => self.install_upscaler(&first).map(|i| Downloaded { model: i.model, bound: i.bound }),
-            Downloadable::Repair => self.install_repair(&first),
+            Downloadable::Upscaler(UpscaleModel::FineDetail) => self.install_fine_detail_in(&first, true, &models),
+            Downloadable::Upscaler(_) => self.install_upscaler_in(&first, &models).map(|i| Downloaded { model: i.model, bound: i.bound }),
+            Downloadable::Repair => self.install_repair_in(&first, &models),
         }
     }
 }

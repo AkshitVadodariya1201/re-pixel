@@ -138,14 +138,15 @@ impl Prefs {
     }
 }
 
-/// The Preferences window's model over `saved`.
+/// The Preferences window's model over `saved`. Its Models page and the export folder's row are the app's own
+/// ([`crate::preferences`]): the models folder is kept in the shared AI store, not in this file.
 pub(crate) fn document(saved: Prefs) -> Option<SettingsDocument<Prefs>> {
     let rules = vec![
         SettingRule::new("interface.appearance").label("Appearance").choices(&[("dark", "Dark"), ("light", "Light"), ("system", "Match System")]),
         SettingRule::new("interface.sidePanel").hidden(),
         SettingRule::new("interface.queue").hidden(),
         SettingRule::new("interface.queueHeight").hidden(),
-        SettingRule::new("enhancement.defaultScale").label("Default scale").help("The scale factor a new session starts at: 1, 2, 4, 6 or 8.").choices(&[
+        SettingRule::new("enhancement.defaultScale").label("Default scale").help("Used for each new session.").choices(&[
             ("1", "1\u{d7}"),
             ("2", "2\u{d7}"),
             ("4", "4\u{d7}"),
@@ -154,16 +155,21 @@ pub(crate) fn document(saved: Prefs) -> Option<SettingsDocument<Prefs>> {
         ]),
         SettingRule::new("enhancement.photoModel")
             .label("Photo model")
-            .help("Which model Photo runs: Detailed has the most detail; Faster (Real-ESRGAN x4plus) is about twice as fast and softer.")
+            .help("Detailed gives the most detail. Faster is about twice as fast, with softer results.")
             .choices(&[("detailed", "Detailed (recommended)"), ("faster", "Faster")]),
         SettingRule::new("export.format").label("Format").choices(&[("png", "PNG"), ("jpeg", "JPEG")]),
         SettingRule::new("export.quality").label("JPEG quality").int(1..=100).shown_when("export.format", "jpeg"),
-        SettingRule::new("export.suffix").label("Name suffix").help("Added to the original's name, so a result never takes it."),
-        SettingRule::new("export.folder").label("Folder").help("Where results are saved. Empty: beside each original."),
-        SettingRule::new("export.saveAutomatically").label("Save each result when it is done"),
+        SettingRule::new("export.suffix").label("Name suffix").help("Added to the file name: photo-repixel.png."),
+        SettingRule::new(crate::preferences::EXPORT_FOLDER).label("Folder").custom_rows(),
+        SettingRule::new("export.saveAutomatically").label("Save results automatically"),
     ];
-    let pages = vec![StandardPage::Interface.info(), PageInfo::new("enhancement", "Enhancement"), PageInfo::new("export", "Export")];
-    SettingsDocument::new(saved).ok().map(|d| d.pages(pages).rules(rules))
+    let pages = vec![
+        StandardPage::Interface.info(),
+        PageInfo::new("enhancement", "Enhancement"),
+        PageInfo::new(crate::preferences::MODELS_PAGE, "Models"),
+        PageInfo::new("export", "Export"),
+    ];
+    SettingsDocument::new(saved).ok().map(|d| d.pages(pages).custom_page(crate::preferences::MODELS_PAGE).rules(rules))
 }
 
 #[cfg(test)]

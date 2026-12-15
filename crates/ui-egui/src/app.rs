@@ -5,6 +5,7 @@ use crate::commands::{AppCommands, CompareCommands, EnhanceCommands, FileCommand
 use crate::loader::Loader;
 use crate::menus::Menus;
 use crate::panels;
+use crate::preferences::{AppPreferences, FolderChange, FolderLink, FolderView};
 use crate::settings::{self, Prefs};
 use crate::tr::Tr;
 use crate::viewport::Viewport;
@@ -38,6 +39,7 @@ use repixel_core::{ComparisonMode, ScaleRequest, UpscaleModel};
 use repixel_engine::{Availability, Command, DownloadModel, Engine, EngineError, Event, JobKind, Outcome, Services, UnreadCard};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use web_time::Instant;
 
@@ -67,10 +69,12 @@ enum Pick {
     ExportFolder,
 }
 
-/// The open Preferences window: the settings model it edits and its own state.
+/// The open Preferences window: the settings model it edits, with the app's own part (the Models page), its own
+/// state, and the link through which the Models page asks for a change of folder.
 struct PrefsWindow {
-    document: SettingsDocument<Prefs>,
+    document: SettingsDocument<Prefs, AppPreferences>,
     state: PreferencesState,
+    folder: Rc<FolderLink>,
 }
 
 /// The desktop app's state: the engine, the translator, the host services, settings and the presentation state.
@@ -671,9 +675,34 @@ impl RePixelApp {
         if self.prefs_window.is_some() {
             return;
         }
+        let folder = Rc::new(FolderLink::default());
+        let page = AppPreferences::new(self.tr.clone(), folder.clone(), FolderView::of(self.engine_query(Command::ModelsFolder)));
         if let Some(document) = settings::document(self.settings.get().clone()) {
-            self.prefs_window = Some(PrefsWindow { document, state: PreferencesState::default() });
+            self.prefs_window = Some(PrefsWindow { document: document.custom(page), state: PreferencesState::default(), folder });
         }
+    }
+
+    /// Runs the change of models folder the Models page asked for, says how it went, and gives the page what the engine
+    /// reports now.
+    fn change_models_folder(&mut self, change: FolderChange, link: &FolderLink) {
+        self.dispatch(match change {
+            FolderChange::Set(path) => Command::ModelsSetFolder { path },
+            FolderChange::Default => Command::ModelsResetFolder,
+        });
+        let refused = self.last_error.clone();
+        let mut view = FolderView::of(self.engine_query(Command::ModelsFolder));
+        match refused {
+            Some(why) => {
+                self.say(&why);
+                view.error = Some(why);
+            }
+            None => {
+                let text = format!("{} {}", self.tr.t("Models download to"), crate::preferences::shown_path(&view.folder));
+                self.say(&text);
+                self.notice = Some(text);
+            }
+        }
+        link.view.set(Some(view));
     }
 
     /// Whether native file dialogs are available (they need the host).
@@ -901,11 +930,20 @@ impl RePixelApp {
 
     fn show_preferences(&mut self, ui: &mut Ui) {
         let Some(window) = self.prefs_window.as_mut() else { return };
-        let out = PreferencesWindow::new(Bind::bound(&mut window.state)).show(ui, &mut window.document);
+        let mut preferences = PreferencesWindow::new(Bind::bound(&mut window.state));
+        if cfg!(target_os = "macos") {
+            // On a Mac the window's own buttons sit where its title would be drawn, so it has none.
+            preferences = preferences.title(String::new());
+        }
+        let out = preferences.show(ui, &mut window.document);
+        let folder = window.folder.clone();
         if out.applied || out.closed.is_some_and(|c| c == craft::ui::patterns::preferences::Closed::Ok) {
             let saved = window.document.saved().clone();
             self.settings.set(saved);
             self.apply_settings(false);
+        }
+        if let Some(change) = folder.change.take() {
+            self.change_models_folder(change, &folder);
         }
         if out.closed.is_some() {
             self.prefs_window = None;
@@ -936,12 +974,22 @@ fn whole_gb(bytes: u64) -> u64 {
 /// What installing a large model needs, what this computer has, and how long the model takes, in sentences.
 fn needs_lines(tr: &Tr, needs: &repixel_engine::Needs) -> Vec<String> {
     let gb = |bytes: u64| format!("{:.1} GB", bytes as f64 / 1e9);
-    let mut disk = format!(
-        "{} {} {}",
-        tr.t("Installing needs about"),
-        gb(needs.disk),
-        tr.t("free on the disk that holds the models, while the model is converted to 8 bits")
-    );
+    let mut disk = match &needs.folder {
+        Some(folder) => format!(
+            "{} {} {} ({}), {}",
+            tr.t("Installing needs about"),
+            gb(needs.disk),
+            tr.t("free on the disk that holds the models folder"),
+            folder.display(),
+            tr.t("while the model is converted to 8 bits")
+        ),
+        None => format!(
+            "{} {} {}",
+            tr.t("Installing needs about"),
+            gb(needs.disk),
+            tr.t("free on the disk that holds the models, while the model is converted to 8 bits")
+        ),
+    };
     if let Some(free) = needs.disk_free {
         disk.push_str(&format!("; {} {}", gb(free), tr.t("is free now")));
     }

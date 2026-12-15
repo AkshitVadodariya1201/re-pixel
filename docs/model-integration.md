@@ -97,9 +97,11 @@ repixel-cli upscale photo.jpg                                 # writes photo-rep
 ```
 
 In the app: Image → Install Model… (or the button in the Enhancement panel when no model is available). The file is
-converted into the shared models folder and registered with the shared AI client; `CRAFT_AI_DIR` moves the shared
-AI folder (store and models) for an isolated session, and `repixel-cli --ai-store FILE` uses an isolated store with
-models beside it.
+converted into the models folder and registered with the shared AI client. The models folder is the one chosen for
+downloads in the shared store (Preferences → Models, `repixel-cli models folder DIR`, or another Craft app), or else
+`models` beside the shared AI folder; models installed before a change stay where they are and keep working
+([decision 0008](decisions/0008-choosing-the-models-folder.md)). `CRAFT_AI_DIR` moves the shared AI folder (store
+and models) for an isolated session, and `repixel-cli --ai-store FILE` uses an isolated store with models beside it.
 
 ## Without a model
 

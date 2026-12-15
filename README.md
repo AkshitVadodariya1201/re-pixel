@@ -61,6 +61,10 @@ compressed for this example (`samples/sample-compressed.jpg`). These screenshots
 RePixel ships no model. Each one downloads from its publisher inside the app, under its own licence
 ([model licensing](docs/model-licensing.md), [model support](docs/model-support.md)).
 
+Models go into `ArtCraft/models` in your user settings folder, on the system drive. To keep them on another disk,
+choose a folder in Preferences → Models (or `repixel-cli models folder DIR`). The other Craft apps use the same
+folder. Models already installed stay where they are and keep working.
+
 ## Download
 
 Get the latest version from [Releases](https://github.com/juansebsol/re-pixel/releases/latest).

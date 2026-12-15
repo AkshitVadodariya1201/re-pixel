@@ -1,6 +1,6 @@
 //! The engine: state, services, the command dispatcher and the event queue.
 
-use crate::commands::{Availability, Command, DownloadModel, FileTerms, Needs, Outcome, SaveTo, Skipped, UnreadCard};
+use crate::commands::{Availability, Command, DownloadModel, FileTerms, ModelElsewhere, Needs, Outcome, SaveTo, Skipped, UnreadCard};
 use crate::error::EngineError;
 use crate::events::Event;
 use crate::jobs::{EnhanceTask, Runners, Task, Timing, Update, Work, Worker};
@@ -168,6 +168,15 @@ impl Engine {
             Command::ModelsInstall { .. } if self.services.inference.is_none() => {
                 return Err(EngineError::Unavailable { command: command.id(), reason: NO_AI });
             }
+            Command::ModelsFolder | Command::ModelsSetFolder { .. } | Command::ModelsResetFolder if self.services.inference.is_none() => {
+                return Err(EngineError::Unavailable { command: command.id(), reason: NO_AI });
+            }
+            // A download reads the folder when it starts and writes there to the end: the folder waits for it.
+            Command::ModelsSetFolder { .. } | Command::ModelsResetFolder
+                if self.state.jobs.iter().any(|j| j.kind == JobKind::Download && !j.state.is_final()) =>
+            {
+                return Err(EngineError::NotReady("A model is downloading. Wait for it to finish, or stop it, before changing the models folder.".to_owned()));
+            }
             _ => {}
         }
         Ok(())
@@ -257,6 +266,9 @@ impl Engine {
                 }
                 Ok(Outcome::Done)
             }
+            Command::ModelsFolder => self.models_folder(),
+            Command::ModelsSetFolder { path } => self.set_models_folder(Some(&path)),
+            Command::ModelsResetFolder => self.set_models_folder(None),
         }
     }
 
@@ -564,6 +576,7 @@ impl Engine {
         let needs = room.map(|room| Needs {
             disk: room.disk,
             disk_free: room.disk_free,
+            folder: room.folder,
             memory: room.memory,
             memory_here: room.memory_here,
             card_memory: room.card_memory,
@@ -578,6 +591,39 @@ impl Engine {
             setup_seconds: typical.map(|t| t.setup),
         });
         Ok(Outcome::Terms { files, bytes: download.bytes, needs })
+    }
+
+    /// Where models download and install to, and the models RePixel runs from another folder.
+    fn models_folder(&self) -> Result<Outcome, EngineError> {
+        let inference = self.services.inference.as_ref().ok_or(EngineError::Unavailable { command: "models.folder", reason: NO_AI })?;
+        let not_ready = |e: repixel_inference::InferenceError| EngineError::NotReady(e.to_string());
+        let now = inference.models_folder().map_err(not_ready)?;
+        let elsewhere = inference
+            .installed_elsewhere()
+            .map_err(not_ready)?
+            .into_iter()
+            .map(|m| ModelElsewhere {
+                model: model_label(m.what).to_owned(),
+                folder: m.file.parent().map(Path::to_path_buf).unwrap_or_default(),
+                bytes: m.bytes,
+            })
+            .collect();
+        Ok(Outcome::ModelsFolder { folder: now.folder, default: now.default, chosen: now.chosen, missing: now.missing, elsewhere })
+    }
+
+    /// Makes `path` the folder models download and install to, or (`None`) the default one again, and reports where
+    /// they go now.
+    fn set_models_folder(&mut self, path: Option<&Path>) -> Result<Outcome, EngineError> {
+        let command = if path.is_some() { "models.set_folder" } else { "models.reset_folder" };
+        let inference = self.services.inference.clone().ok_or(EngineError::Unavailable { command, reason: NO_AI })?;
+        match path {
+            Some(path) => inference.set_models_folder(path),
+            None => inference.use_default_models_folder(),
+        }
+        .map_err(|e| EngineError::NotReady(e.to_string()))?;
+        // What a download needs of the disk depends on where it goes.
+        self.events.push(Event::ModelsChanged);
+        self.models_folder()
     }
 
     fn models_status(&self) -> Outcome {
@@ -654,6 +700,9 @@ impl Engine {
         if let Some(job) = self.state.jobs.iter().find(|j| j.kind == JobKind::Download && j.name == name && !j.state.is_final()) {
             return Ok(Outcome::Started { job: job.clone() });
         }
+        // Refused now rather than as a failed job: a chosen folder that is missing, or the model in use from another
+        // folder (downloading it again would keep it twice).
+        inference.check_download(model.what()).map_err(|e| EngineError::NotReady(e.to_string()))?;
         self.queue(JobKind::Download, None, name, Task::Download { inference, what: model.what(), accepted })
     }
 
@@ -1017,6 +1066,15 @@ impl Engine {
             self.events.push(Event::ViewChanged);
         }
         Ok(Outcome::Done)
+    }
+}
+
+/// A model's name as RePixel shows it: the panel's names for the upscalers.
+fn model_label(what: repixel_inference::Downloadable) -> &'static str {
+    match what {
+        repixel_inference::Downloadable::Upscaler(model) => model.label(),
+        repixel_inference::Downloadable::Faces => "Faces",
+        repixel_inference::Downloadable::Repair => "Compression repair",
     }
 }
 

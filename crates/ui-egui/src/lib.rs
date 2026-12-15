@@ -21,6 +21,7 @@ mod crop;
 mod loader;
 mod menus;
 mod panels;
+mod preferences;
 pub mod settings;
 mod shape_cards;
 mod start;
