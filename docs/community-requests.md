@@ -16,9 +16,10 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 | [2](#2-heavier-models-for-cards-with-a-lot-of-memory) | Heavier models for cards with a lot of memory | Models | 2026-12-11, Reddit | New |
 | [3](#3-a-background-mode-that-leaves-room-for-other-programs) | A background mode that leaves room for other programs | Graphics cards | 2026-12-11, Reddit | New |
 | [4](#4-a-flatpak-for-linux) | A Flatpak for Linux | Linux | 2026-12-11 | Planned |
-| [5](#5-choose-where-models-are-installed) | Choose where models are installed | Models | by many people | In progress |
+| [5](#5-choose-where-models-are-installed) | Choose where models are installed | Models | by many people | Shipped in 0.4.0 |
 | [6](#6-remove-dust-and-scratches-from-film-scans) | Remove dust and scratches from film scans | Restoration | 2026-12-12, [GitHub #13](https://github.com/juansebsol/re-pixel/issues/13) | New |
 | [7](#7-keep-the-original-files-date) | Keep the original file's date | Export | 2026-12-14, [GitHub #19](https://github.com/juansebsol/re-pixel/issues/19) | New |
+| [8](#8-cuda-on-nvidia-graphics-cards) | CUDA on NVIDIA graphics cards | Graphics cards | 2026-12-13, [GitHub #16](https://github.com/juansebsol/re-pixel/issues/16) | New |
 
 ## 1. Choose which graphics card runs the models
 
@@ -27,7 +28,9 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 - **What they want:** a setting to choose the card that runs the models.
 - **Today:** RePixel uses whichever card the graphics library picks by default (`Device::default()` in the Burn
   runners), and there is no way to choose. The window is drawn separately (through Direct3D 12 on Windows), so
-  choosing the processing card would not move the window.
+  choosing the processing card would not move the window. On a Linux PC with two cards, cubecl's
+  `CUBECL_WGPU_DEFAULT_DEVICE=DiscreteGpu(1)` chose the right card on the Vulkan route
+  ([GitHub #16](https://github.com/juansebsol/re-pixel/issues/16)); it is not documented or tried on Windows.
 - **What it would take:**
   - listing the cards and running the models on the chosen one, through Burn's wgpu device selection;
   - a registered engine command, a choice in Preferences and a CLI option, remembered between runs, with Automatic
@@ -90,11 +93,11 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
   installs from then on. It is the shared AI layer's download folder, so the other Craft apps use it too. Models
   installed before stay where they are and keep working; RePixel lists them and never copies one a second time
   ([decision 0008](decisions/0008-choosing-the-models-folder.md)).
-- **What it would take:** done on the branch `models-folder`, waiting to be merged and released. Moving models
-  already installed to the new folder, with progress, could come later.
+- **What it would take:** done in pull request 18. Moving models already installed to the new folder, with progress,
+  could come later.
 - **Code:** `crates/inference/src/folder.rs`, `crates/ui-egui/src/preferences.rs`, and the `models.folder`,
   `models.set_folder` and `models.reset_folder` commands in `crates/engine`.
-- **Status:** In progress.
+- **Status:** Shipped in 0.4.0.
 
 ## 6. Remove dust and scratches from film scans
 
@@ -131,6 +134,35 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
   - a test that an export with the option has the original's modified date.
 - **Code:** `write_export` in `crates/image-io/src/export.rs`, `ExportSpec` in `crates/core/src/export.rs`, and
   the `export.run` and `export.run_selection` commands in `crates/engine/src/commands/mod.rs`.
+- **Status:** New.
+
+## 8. CUDA on NVIDIA graphics cards
+
+- **Asked:** 2026-12-13 in [GitHub issue #16](https://github.com/juansebsol/re-pixel/issues/16), with an experiment
+  and measurements on Linux: an RTX 4090 (24 GB) with NVIDIA's driver 580, and a second card (AMD WX 3200) driving the
+  screen.
+- **What they want:** a CUDA route for NVIDIA cards on Linux and Windows, used when CUDA answers, with today's wgpu route
+  kept as the fallback. On cards with plenty of memory, the transformer kept on the card between tiles, and perhaps its
+  weights in bf16, chosen from the card's memory. Choosing the card (request 1) too.
+- **Today:** on a PC every Burn model runs through wgpu (Vulkan or DirectX 12). Its shaders (WGSL) have no bf16, and
+  its matrix products do not use NVIDIA's tensor cores. Fine detail takes about 45 s a tile on an RTX 3070 and 27.8 s on
+  the RTX 4090.
+- **Their experiment** (0.3.0, everything behind environment variables, not run through `cargo xtask ci`): Fine
+  detail at 4× on a 512-px crop of the sample took 2.7 s a tile on CUDA, 1.85 s with the transformer kept on the card,
+  and 1.5 s with bf16 weights as well (13.5 GB of the card), against 27.8 s on Vulkan. Photo on the whole sample at 4×:
+  77 s on Vulkan, 52 s on CUDA. The pictures looked the same; CUDA computes in bf16, as the publisher's pipeline does.
+- **What it would take:**
+  - Burn's `cuda` feature, which needs NVIDIA's driver and, at run time, NVRTC from the CUDA toolkit: how a person gets
+    NVRTC (installing the toolkit, or RePixel shipping it, whose licence must be on standards/licences.md first);
+  - using CUDA where it answers and Vulkan otherwise, for every Burn model, and saying in the window which one runs;
+  - keeping the transformer on the card, and bf16 weights, chosen from the card's memory, with the memory figures and
+    Fine detail's requirement check to match (since 0.4.0 the transformer goes to the card a block at a time);
+  - the real-model tests and measurements on NVIDIA cards on Windows and Linux. GitHub's runners have no NVIDIA card,
+    and nobody on the project has a Linux PC with one, so the person who asked could try test builds;
+  - whether it also avoids the device-lost error on an RTX 3060 in [GitHub #15](https://github.com/juansebsol/re-pixel/issues/15).
+- **Code:** the `burn` features in `crates/upscale-burn/Cargo.toml` and `crates/upscale-diffusion/Cargo.toml`, the
+  runners' device choice, `Turns::for_this_computer`, `activations` and `HostLinear::upload` in
+  `crates/upscale-diffusion`, and `fine_detail_offered` in `crates/inference/src/room.rs`.
 - **Status:** New.
 
 ## Adding a request
