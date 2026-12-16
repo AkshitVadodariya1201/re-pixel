@@ -41,7 +41,8 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 - **Asked:** 2026-12-11 on Reddit, in the same comment as request 1: whether bigger models could be installed for even
   better results on a 24 GB card.
 - **What they want:** more model choices that use a large card's memory.
-- **Today:** Fine detail (Kandinsky ImageSR 2.0, about 4 billion parameters) is the heaviest model and needs 8 GB.
+- **Today:** Fine detail (Kandinsky ImageSR 2.0, about 4 billion parameters) is the heaviest model. On a PC it needs a
+  card with 4 GB of VRAM (8 GB until 2026-12-11), and uses about 2.6 GB of it whatever the card has.
   Image → Install Model… accepts a `.safetensors` file with the same architecture as a built-in model (DAT,
   RealPLKSR or compact Real-ESRGAN), which then takes that model's place. This has not been tested with files other
   than the built-in models'.
