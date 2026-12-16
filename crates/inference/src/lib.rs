@@ -17,6 +17,7 @@
 mod card;
 mod download;
 mod faces;
+mod facts;
 mod feature;
 mod folder;
 mod room;
@@ -25,6 +26,7 @@ mod tile;
 pub use card::Card;
 pub use download::{Download, Downloadable, Downloaded, Terms, download_room, download_terms};
 pub use faces::FacesInstalled;
+pub use facts::{ModelFacts, ModelPart, model_facts};
 pub use feature::{
     ART_FILE, ART_LABEL, ART_WEIGHTS_FILE, FACE_DETECTOR_FILE, FACE_FILE, FACE_FOLDER, FACE_WEIGHTS_FILE, REPAIR_FILE, REPAIR_LABEL, SOURCE_BYTES, SOURCE_FILE,
     SOURCE_SHA256, TEXT_FILE, TEXT_LABEL, TEXT_WEIGHTS_FILE, WEB_PHOTO_BYTES, WEB_PHOTO_FILE, WEB_PHOTO_SHA256, WEIGHTS_FILE, WEIGHTS_FOLDER, art_feature,

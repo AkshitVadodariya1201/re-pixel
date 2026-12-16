@@ -54,6 +54,8 @@ pub struct Download {
     pub files: Vec<Terms>,
     /// The bytes to fetch in all.
     pub bytes: u64,
+    /// What the model is, for the models whose download window says so.
+    pub facts: Option<crate::ModelFacts>,
 }
 
 impl Download {
@@ -111,7 +113,7 @@ pub fn download_terms(what: Downloadable) -> Result<Download, InferenceError> {
             accept_required: f.licence.accept_required,
         })
         .collect();
-    Ok(Download { files, bytes })
+    Ok(Download { files, bytes, facts: crate::model_facts(what) })
 }
 
 /// What installing `what` needs of this computer where the models folder is not known: every file fetched, and the

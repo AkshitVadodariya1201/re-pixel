@@ -600,21 +600,29 @@ fn the_fine_detail_model_says_what_it_is_and_its_download_shows_what_it_needs_fi
     fixture.click(&button).settle();
     // A window first, with what installing needs of the computer and how long the model takes; nothing asked yet.
     let shown = texts(&fixture);
-    assert!(shown.iter().any(|t| t.starts_with("Installing needs about")), "the disk it needs: {shown:?}");
+    let row = |label: &str, needs: &str| shown.iter().any(|t| t == label) && shown.iter().any(|t| t == needs);
+    let disk = |t: &String| t.starts_with("Needs ") && t.ends_with(" GB while installing");
+    assert!(shown.iter().any(|t| t == "Disk space") && shown.iter().any(disk), "the disk it needs: {shown:?}");
     if cfg!(windows) {
         // A PC: its graphics card's own memory and the PC's.
-        assert!(shown.iter().any(|t| t.starts_with("It runs on a graphics card with at least 4 GB of its own memory")), "the card it needs: {shown:?}");
-        assert!(shown.iter().any(|t| t.starts_with("It also needs at least 16 GB of memory in the PC")), "the memory it needs: {shown:?}");
-    } else {
-        assert!(shown.iter().any(|t| t.starts_with("It runs on the graphics card and needs 16 GB of memory")), "the memory it needs: {shown:?}");
+        assert!(row("Graphics card", "Needs 4 GB of its own"), "the card it needs: {shown:?}");
     }
+    assert!(row("Memory", "Needs 16 GB"), "the memory it needs: {shown:?}");
+    // The model is named under the title; what it is waits on its own tab.
+    assert!(shown.iter().any(|t| t == "Kandinsky ImageSR 2.0"), "the model's name: {shown:?}");
+    assert!(!shown.iter().any(|t| t == "About 4 billion"), "its details are on their own tab: {shown:?}");
     let measured_on = if cfg!(target_os = "macos") { "on an Apple M4" } else { "on an RTX 3070" };
     assert!(shown.iter().any(|t| t.contains(measured_on)), "how long it takes: {shown:?}");
     assert!(!shown.iter().any(|t| t == "I accept these terms for my own use"), "its terms need no acceptance: {shown:?}");
     assert!(app.borrow().as_ref().is_some_and(|a| a.last_error().is_none() && a.engine().state().jobs.is_empty()), "nothing started");
+    let details = fixture.by_label("Model details").expect("the window has a Model details tab");
+    fixture.click(&details).settle();
+    let shown = texts(&fixture);
+    assert!(shown.iter().any(|t| t == "About 4 billion") && shown.iter().any(|t| t == "8-bit weights"), "the model's size and precision: {shown:?}");
+    assert!(!shown.iter().any(disk), "the overview gives way to the details: {shown:?}");
     let cancel = fixture.by_label("Cancel").expect("the window can be cancelled");
     fixture.click(&cancel).settle();
-    assert!(!texts(&fixture).iter().any(|t| t.starts_with("Installing needs about")), "cancelled, the window is gone");
+    assert!(!texts(&fixture).iter().any(|t| t == "Kandinsky ImageSR 2.0"), "cancelled, the window is gone");
     assert!(app.borrow().as_ref().is_some_and(|a| a.engine().state().jobs.is_empty()), "and nothing was downloaded");
 }
 

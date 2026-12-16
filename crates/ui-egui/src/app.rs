@@ -9,6 +9,7 @@ use crate::preferences::{AppPreferences, FolderChange, FolderLink, FolderView};
 use crate::settings::{self, Prefs};
 use crate::tr::Tr;
 use crate::viewport::Viewport;
+use craft::behavior::IconId;
 use craft::behavior::placement::Defaults;
 use craft::dialogs::service::{FilePanels, FileService};
 use craft::egui::{Context, Ui, ViewportCommand};
@@ -17,17 +18,24 @@ use craft::menu::{CommandRef, ItemState};
 use craft::settings::{Location, SettingsStore};
 use craft::theme::ThemeId;
 use craft::theme::TypeRole;
+use craft::theme::variant::{Emphasis, Tone, Variant};
 use craft::ui::bars::StatusItem;
 use craft::ui::canvas::ViewCommands;
-use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, CommandSet as _, Props as _, Show as _, ShowContainer as _, Tracked};
-use craft::ui::display::{Shade, Text};
+use craft::ui::choice::{Checkbox, Segmented};
+use craft::ui::contract::{Bind, CommandSet as _, Entry, Props as _, Show as _, ShowContainer as _, Sizing, Tracked};
+use craft::ui::display::{Badge, Divider, Icon, Shade, Text};
+use craft::ui::form::{Field, FieldGroup, Help};
+use craft::ui::layout::RowAlign;
+use craft::ui::layout_components::{Row, Stack};
+use craft::ui::notices::{Notice, NoticeAction};
 use craft::ui::patterns::form_dialogs::{AboutDialog, AboutInfo, Credits};
 use craft::ui::patterns::preferences::{PreferencesState, PreferencesWindow, SettingsDocument};
+use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::access::{Politeness, announce};
 use craft::ui::runtime::commands::{CommandInput, CommandState, CommandStates};
-use craft::ui::runtime::env::{RootEnv, WindowKey};
+use craft::ui::runtime::env::{Label, RootEnv, WindowKey};
 use craft::ui::runtime::frame::{FrameInput, FrameOutput};
+use craft::ui::sections::GroupBox;
 use craft::ui::shell::app::{AppSpec, ShellApp};
 use craft::ui::shell::embed::CloseDecision;
 use craft::ui::shell::{AppShell, Slot, SlotSize};
@@ -137,6 +145,10 @@ pub(crate) struct DownloadWindow {
     files: Vec<repixel_engine::FileTerms>,
     bytes: u64,
     needs: Option<repixel_engine::Needs>,
+    /// What the model is, shown under the title and on the Model details tab.
+    facts: Option<repixel_engine::ModelFacts>,
+    /// Whether the Model details tab is the one shown (the overview otherwise).
+    details: bool,
     accepted: bool,
     risk_accepted: bool,
 }
@@ -320,8 +332,8 @@ impl RePixelApp {
     /// files (one click), otherwise after its download window shows the terms and needs and the person confirms.
     pub(crate) fn open_download(&mut self, model: DownloadModel) {
         match self.engine_query(Command::ModelsTerms { model }) {
-            Ok(Outcome::Terms { files, bytes, needs }) if needs.is_some() || files.iter().any(|f| f.accept_required) => {
-                self.download_window = Some(DownloadWindow { model, files, bytes, needs, accepted: false, risk_accepted: false });
+            Ok(Outcome::Terms { files, bytes, needs, facts }) if needs.is_some() || files.iter().any(|f| f.accept_required) => {
+                self.download_window = Some(DownloadWindow { model, files, bytes, needs, facts, details: false, accepted: false, risk_accepted: false });
             }
             Ok(_) => self.start_download(model, false, false),
             Err(e) => self.last_error = Some(e),
@@ -672,13 +684,22 @@ impl RePixelApp {
     }
 
     fn open_preferences(&mut self) {
+        self.open_preferences_on("");
+    }
+
+    /// Opens Preferences on the page `page` (its first page for an empty id), unless it is open already.
+    fn open_preferences_on(&mut self, page: &str) {
         if self.prefs_window.is_some() {
             return;
         }
         let folder = Rc::new(FolderLink::default());
-        let page = AppPreferences::new(self.tr.clone(), folder.clone(), FolderView::of(self.engine_query(Command::ModelsFolder)));
+        let custom = AppPreferences::new(self.tr.clone(), folder.clone(), FolderView::of(self.engine_query(Command::ModelsFolder)));
         if let Some(document) = settings::document(self.settings.get().clone()) {
-            self.prefs_window = Some(PrefsWindow { document: document.custom(page), state: PreferencesState::default(), folder });
+            let mut state = PreferencesState::default();
+            if !page.is_empty() {
+                state.selected = page.to_owned();
+            }
+            self.prefs_window = Some(PrefsWindow { document: document.custom(custom), state, folder });
         }
     }
 
@@ -850,19 +871,22 @@ impl RePixelApp {
         self.viewport.hold_original(hold);
     }
 
-    /// The download window: what it fetches and from where, each file's terms, what installing it needs of this
-    /// computer and how long the model takes (the fine-detail model's), the box that accepts terms that must be
-    /// accepted, and Download (off until they are accepted, and while this computer cannot take the model). Where the
-    /// only thing missing is that the graphics card's memory cannot be read, a box accepts that risk and turns
-    /// Download on; a card known to be too small has no such box.
+    /// The download window. A line says what the model does, and the model's name, maker, size and precision follow
+    /// it where it has them. Two tabs then split the rest. Overview: a checklist of what the download fetches and,
+    /// for the fine-detail model, what installing it needs of this computer (each row's tag says what this computer
+    /// has, in words and its tone) and how long it takes; one notice says why it cannot be installed here, with the
+    /// fix RePixel offers for a full disk (another models folder, in Preferences). Model details: what the model is.
+    /// Each file's terms are folded away unless they must be accepted. Download stays off until the terms are accepted
+    /// and while this computer cannot take the model; where the only thing missing is that the graphics card's memory
+    /// cannot be read, a box accepts that risk and turns Download on (a card known to be too small has no such box).
     fn show_download_window(&mut self, ui: &mut Ui) {
-        use craft::ui::sections::{DialogRole, FooterButton};
+        use craft::ui::sections::{DialogRole, FooterButton, Section};
         let tr = self.tr.clone();
         let Some(window) = self.download_window.as_mut() else { return };
         let model = window.model;
         let title = match model {
             DownloadModel::Faces => tr.t("Download Face Model"),
-            // The model's name in the panel, in our own words; the files below credit its publisher.
+            // The model's name in the panel, in our own words; the facts and files below credit its publisher.
             DownloadModel::FineDetail => format!("{} {}", tr.t("Download"), tr.t(UpscaleModel::FineDetail.label())),
             _ => format!("{} {}", tr.t("Download"), model.label()),
         };
@@ -882,49 +906,78 @@ impl RePixelApp {
             FooterButton::new(tr.t("Cancel"), DialogRole::Cancel),
         ];
         let mut open = true;
+        let mut choose_folder = false;
         let out = craft::ui::dialog::Dialog::new(title).opened(Bind::bound(&mut open)).buttons(buttons).show(ui, |ui, _| {
-            let intro = format!("{} ({}):", tr.t("RePixel downloads these files from their publishers and checks each one"), size_text(window.bytes));
-            let _ = Text::new(intro).show(ui);
-            for file in &window.files {
-                ui.add_space(ui.spacing().item_spacing.y);
-                let _ = Text::new(format!("{} \u{b7} {} \u{b7} {}", file.file, size_text(file.bytes), file.host)).role(TypeRole::BodyStrong).show(ui);
-                let _ = Text::new(file.licence.clone()).show(ui);
-                if let Some(note) = &file.note {
-                    let _ = Text::new(note.clone()).shade(Shade::Muted).show(ui);
-                }
-                if let Some(url) = &file.url {
-                    let _ = Text::new(url.clone()).shade(Shade::Muted).show(ui);
+            if let Some(about) = model_summary(&tr, model) {
+                let _ = Text::new(about).shade(Shade::Muted).show(ui);
+            }
+            if let Some(facts) = &window.facts {
+                identity_row(ui, &tr, facts);
+                let tabs = [Entry::new("overview", tr.t("Overview")), Entry::new("model", tr.t("Model details"))];
+                let shown = if window.details { "model" } else { "overview" };
+                if let Some(picked) =
+                    Segmented::new(tr.t("Download details"), Bind::given(shown), &tabs).sizing(Sizing::FillWidth).show(ui).events.committed().copied()
+                {
+                    window.details = picked == "model";
                 }
             }
-            if let Some(needs) = &window.needs {
-                ui.add_space(ui.spacing().item_spacing.y);
-                for line in needs_lines(&tr, needs) {
-                    let _ = Text::new(line).show(ui);
-                }
-                if let Some(refusal) = &needs.refusal {
-                    let _ = Text::new(refusal.clone()).role(TypeRole::BodyStrong).show(ui);
-                }
-                if let (true, Some(card_memory)) = (may_accept, card_memory) {
-                    let label = format!(
-                        "{} {} GB {}",
-                        tr.t("My graphics card has at least"),
-                        card_memory >> 30,
-                        tr.t("of its own memory; install and run Fine detail on it at my own risk")
-                    );
-                    let _ = Checkbox::new(Bind::bound(&mut window.risk_accepted)).label(label).show(ui);
+            match window.facts.as_ref().filter(|_| window.details) {
+                Some(facts) => model_details(ui, &tr, facts, &window.files),
+                None => {
+                    overview(ui, &tr, window.bytes, &window.files, window.needs.as_ref());
+                    if let Some(needs) = &window.needs {
+                        if let (true, Some(card_memory)) = (may_accept, card_memory) {
+                            let card = needs.card.clone().unwrap_or_else(|| tr.t("This graphics card"));
+                            let unread = format!("{} {card} {}", tr.t("RePixel cannot read how much memory"), tr.t("has of its own."));
+                            let _ = Notice::new(Tone::Warn, unread).show(ui);
+                            let label = format!(
+                                "{} {} GB {}",
+                                tr.t("My graphics card has at least"),
+                                card_memory >> 30,
+                                tr.t("of its own memory; install and run Fine detail on it at my own risk")
+                            );
+                            let _ = Checkbox::new(Bind::bound(&mut window.risk_accepted)).label(label).show(ui);
+                        } else if let Some(refusal) = &needs.refusal {
+                            let (first, rest, full_disk) = problems(&tr, needs, refusal);
+                            let mut notice = Notice::new(Tone::Bad, first).lines(rest);
+                            if full_disk {
+                                notice = notice.action(NoticeAction::new(tr.t("Choose Folder\u{2026}")));
+                            }
+                            if notice.show(ui).action.is_some() {
+                                choose_folder = true;
+                            }
+                        }
+                    }
                 }
             }
+            // The terms: folded away unless they must be accepted, then open beside the box that accepts them.
+            let _ = Section::new(tr.t("Files and licences")).id_salt(("repixel-download-files", must_accept)).initially_open(must_accept).show(ui, |ui, _| {
+                let _ = Text::new(tr.t("RePixel downloads each file from its publisher and checks it before installing.")).shade(Shade::Muted).show(ui);
+                for file in &window.files {
+                    ui.add_space(ui.spacing().item_spacing.y);
+                    let _ = Text::new(file.file.clone()).role(TypeRole::BodyStrong).show(ui);
+                    let _ = Text::new(format!("{} \u{b7} {} \u{b7} {}", file.licence, size_text(file.bytes), file.host)).shade(Shade::Muted).show(ui);
+                    if let Some(note) = &file.note {
+                        let _ = Text::new(note.clone()).shade(Shade::Muted).show(ui);
+                    }
+                    if let Some(url) = &file.url {
+                        let _ = Text::new(url.clone()).shade(Shade::Faint).show(ui);
+                    }
+                }
+            });
             if must_accept {
-                ui.add_space(ui.spacing().item_spacing.y);
                 let _ = Checkbox::new(Bind::bound(&mut window.accepted)).label(tr.t("I accept these terms for my own use")).show(ui);
             }
         });
         let download = out.picked == Some(0) && ready;
-        if out.closed.is_some() || !open || download {
+        if out.closed.is_some() || !open || download || choose_folder {
             self.download_window = None;
         }
         if download {
             self.start_download(model, must_accept, risk);
+        }
+        if choose_folder {
+            self.open_preferences_on(crate::preferences::MODELS_PAGE);
         }
     }
 
@@ -971,79 +1024,207 @@ fn whole_gb(bytes: u64) -> u64 {
     bytes.saturating_add(512 << 20) >> 30
 }
 
-/// What installing a large model needs, what this computer has, and how long the model takes, in sentences.
-fn needs_lines(tr: &Tr, needs: &repixel_engine::Needs) -> Vec<String> {
-    let gb = |bytes: u64| format!("{:.1} GB", bytes as f64 / 1e9);
-    let mut disk = match &needs.folder {
-        Some(folder) => format!(
-            "{} {} {} ({}), {}",
-            tr.t("Installing needs about"),
-            gb(needs.disk),
-            tr.t("free on the disk that holds the models folder"),
-            folder.display(),
-            tr.t("while the model is converted to 8 bits")
-        ),
-        None => format!(
-            "{} {} {}",
-            tr.t("Installing needs about"),
-            gb(needs.disk),
-            tr.t("free on the disk that holds the models, while the model is converted to 8 bits")
-        ),
+/// What a model that opens a download window does, in a line.
+fn model_summary(tr: &Tr, model: DownloadModel) -> Option<String> {
+    match model {
+        DownloadModel::FineDetail => Some(tr.t("Draws new detail as it enlarges: the most detailed model, and the slowest.")),
+        DownloadModel::Faces => Some(tr.t("Restores faces after enlarging.")),
+        _ => None,
+    }
+}
+
+/// The sites `files` come from, each once, in order: "huggingface.co".
+fn hosts_of(files: &[repixel_engine::FileTerms]) -> String {
+    let mut hosts: Vec<&str> = Vec::new();
+    for file in files {
+        if !hosts.contains(&file.host.as_str()) {
+            hosts.push(&file.host);
+        }
+    }
+    hosts.join(", ")
+}
+
+/// A row of the download window's summary: `label` beside `value`, and `help` under it.
+fn summary_row(ui: &mut Ui, label: String, value: String, help: Option<Help>) {
+    let mut field = Field::new(label).value(value.clone());
+    if let Some(help) = help {
+        field = field.help(help);
+    }
+    let _ = field.show(ui, |ui, _| {
+        let _ = Text::new(value.clone()).show(ui);
+    });
+}
+
+/// The model's name, maker, size and precision in one line: "Kandinsky ImageSR 2.0  by Kandinsky Lab  [4B] [8-bit]".
+fn identity_row(ui: &mut Ui, tr: &Tr, facts: &repixel_engine::ModelFacts) {
+    let _ = Row::new().show(ui, |ui, _| {
+        let _ = Icon::new(IconSpec::svg(IconId::new("sparkles"))).show(ui);
+        let _ = Text::new(facts.name.clone()).role(TypeRole::BodyStrong).show(ui);
+        let _ = Text::new(tr.t("by {}").replace("{}", &facts.maker)).shade(Shade::Muted).show(ui);
+        if let Some(parameters) = facts.parameters {
+            let _ = Badge::new(short_count(parameters)).variant(Variant::look(Emphasis::Soft, Tone::Accent)).show(ui);
+        }
+        if let Some(precision) = &facts.precision {
+            let _ = Badge::new(precision.clone()).show(ui);
+        }
+    });
+}
+
+/// A parameter count as a tag: "4B", "84M".
+fn short_count(n: u64) -> String {
+    if n >= 1_000_000_000 { format!("{}B", (n + 500_000_000) / 1_000_000_000) } else { format!("{}M", (n + 500_000) / 1_000_000) }
+}
+
+/// One row of the overview's checklist, as a line across the box: `icon` (what the row is, or whether this computer
+/// has enough), `label` with `detail` under it, and at the far end `tag`, what this computer has in words and in the
+/// tone that says whether it is enough.
+fn check_row(ui: &mut Ui, icon: &'static str, label: String, detail: Option<String>, tag: Option<(String, Tone)>) {
+    let _ = Row::new().fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, _| {
+        let _ = Row::new().show(ui, |ui, _| {
+            let _ = Icon::new(IconSpec::svg(IconId::new(icon))).show(ui);
+            let _ = Stack::new().show(ui, |ui, _| {
+                let _ = Text::new(label.clone()).role(TypeRole::BodyStrong).show(ui);
+                if let Some(detail) = &detail {
+                    let _ = Text::new(detail.clone()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                }
+            });
+        });
+        if let Some((tag, tone)) = &tag {
+            let _ = Badge::new(tag.clone()).variant(Variant::look(Emphasis::Soft, *tone)).show(ui);
+        }
+    });
+}
+
+/// The overview's checklist, in a box: what the download fetches, then for a large model the disk, the graphics card
+/// (a PC's), the memory and the speed. A figure this computer falls short of says so in words, with a cross and the
+/// failure tone, and only while the engine refuses the install; one that is enough has a tick and the success tone.
+fn overview(ui: &mut Ui, tr: &Tr, bytes: u64, files: &[repixel_engine::FileTerms], needs: Option<&repixel_engine::Needs>) {
+    let this = match needs.and_then(|n| n.card_memory) {
+        Some(_) => tr.t("This PC"),
+        None if cfg!(target_os = "macos") => tr.t("This Mac"),
+        None => tr.t("This computer"),
     };
-    if let Some(free) = needs.disk_free {
-        disk.push_str(&format!("; {} {}", gb(free), tr.t("is free now")));
-    }
-    disk.push('.');
-    let mut lines = vec![disk];
-    match needs.card_memory {
-        // A PC: the card's own memory and the PC's, which holds the model while the card works on another part.
-        Some(card_memory) => {
-            let mut card = format!("{} {} GB {}", tr.t("It runs on a graphics card with at least"), card_memory >> 30, tr.t("of its own memory"));
-            if let (Some(name), Some(here)) = (&needs.card, needs.card_memory_here) {
-                card.push_str(&format!("; {name} {} {} GB", tr.t("has"), whole_gb(here)));
+    let title = if needs.is_some() { tr.t("What it needs") } else { tr.t("Download") };
+    let _ = GroupBox::new(title, None).show(ui, |ui, _| {
+        let from = format!("{} {}", tr.t("From"), hosts_of(files));
+        check_row(ui, "cloud", tr.t("Download"), Some(from), Some((size_text(bytes), Tone::Neutral)));
+        let Some(needs) = needs else { return };
+        let gb = |bytes: u64| format!("{:.1} GB", bytes as f64 / 1e9);
+        let refused = needs.refusal.is_some();
+        let mark = |short: bool| if short && refused { ("x_circle", Tone::Bad) } else { ("success", Tone::Good) };
+        Divider::horizontal().show(ui);
+        let (icon, disk) = match needs.disk_free {
+            Some(free) => {
+                let short = free < needs.disk;
+                let words = if short && refused { tr.t("Only {} free") } else { tr.t("{} free") };
+                let (icon, tone) = mark(short);
+                (icon, Some((words.replace("{}", &gb(free)), tone)))
             }
-            card.push('.');
-            if let (Some(UnreadCard::Accepted), Some(name)) = (needs.unread_card, &needs.card) {
-                card.push_str(&format!(
-                    " {} {name} {}",
-                    tr.t("RePixel cannot read how much memory"),
-                    tr.t("has of its own; you accepted running Fine detail on it at your own risk.")
-                ));
-            }
-            let mut memory = format!("{} {} GB {}", tr.t("It also needs at least"), needs.memory >> 30, tr.t("of memory in the PC"));
-            if let Some(here) = needs.memory_here {
-                memory.push_str(&format!("; {} {} GB", tr.t("this PC has"), whole_gb(here)));
-            }
-            memory.push('.');
-            lines.extend([card, memory]);
-            if needs.refusal.is_none() && needs.unread_card.is_none() {
-                lines.push(tr.t("This PC meets these requirements."));
-            }
+            None => ("info", None),
+        };
+        check_row(ui, icon, tr.t("Disk space"), Some(tr.t("Needs {} while installing").replace("{}", &gb(needs.disk))), disk);
+        if let Some(card_memory) = needs.card_memory {
+            let wanted = card_memory >> 30;
+            let card = needs.card.clone().unwrap_or_else(|| tr.t("This graphics card"));
+            let (icon, tag) = match (needs.unread_card, needs.card_memory_here) {
+                (Some(UnreadCard::Accepted), _) => ("warning", Some((format!("{card}: {}", tr.t("accepted at your own risk")), Tone::Warn))),
+                (Some(UnreadCard::MayAccept), _) => ("warning", Some((format!("{card}: {}", tr.t("memory not read")), Tone::Warn))),
+                (None, Some(here)) => {
+                    let short = whole_gb(here) < wanted;
+                    let words = if short && refused { tr.t("only {} GB") } else { tr.t("{} GB") };
+                    let (icon, tone) = mark(short);
+                    (icon, Some((format!("{card}: {}", words.replace("{}", &whole_gb(here).to_string())), tone)))
+                }
+                (None, None) => ("info", None),
+            };
+            Divider::horizontal().show(ui);
+            check_row(ui, icon, tr.t("Graphics card"), Some(tr.t("Needs {} GB of its own").replace("{}", &wanted.to_string())), tag);
         }
-        None => {
-            let mut memory = format!("{} {} GB {}", tr.t("It runs on the graphics card and needs"), needs.memory >> 30, tr.t("of memory"));
-            if let Some(here) = needs.memory_here {
-                memory.push_str(&format!("; {} {} GB", tr.t("this computer has"), here >> 30));
+        let wanted = needs.memory >> 30;
+        let (icon, memory) = match needs.memory_here {
+            Some(here) => {
+                let short = whole_gb(here) < wanted;
+                let words = if short && refused { tr.t("only {} GB") } else { tr.t("{} GB") };
+                let (icon, tone) = mark(short);
+                (icon, Some((format!("{this}: {}", words.replace("{}", &whole_gb(here).to_string())), tone)))
             }
-            memory.push('.');
-            lines.push(memory);
+            None => ("info", None),
+        };
+        Divider::horizontal().show(ui);
+        check_row(ui, icon, tr.t("Memory"), Some(tr.t("Needs {} GB").replace("{}", &wanted.to_string())), memory);
+        if let Some(tile) = needs.seconds_per_tile {
+            let speed = tr.t("About {} per 1024-pixel square").replace("{}", &crate::panels::duration_text(tr, tile));
+            let mut on = if cfg!(target_os = "macos") { tr.t("Measured on an Apple M4") } else { tr.t("Measured on an RTX 3070") };
+            if let Some(setup) = needs.setup_seconds {
+                on.push_str(&tr.t("; the first run takes {} more").replace("{}", &crate::panels::duration_text(tr, setup)));
+            }
+            Divider::horizontal().show(ui);
+            check_row(ui, "clock", speed, Some(on), None);
+        }
+    });
+}
+
+/// The Model details tab: what the model is, as aligned rows. The licences are the files' own, each once.
+fn model_details(ui: &mut Ui, tr: &Tr, facts: &repixel_engine::ModelFacts, files: &[repixel_engine::FileTerms]) {
+    let count = |n: u64| {
+        if n >= 1_000_000_000 {
+            tr.t("About {} billion").replace("{}", &((n + 500_000_000) / 1_000_000_000).to_string())
+        } else {
+            tr.t("About {} million").replace("{}", &((n + 500_000) / 1_000_000).to_string())
+        }
+    };
+    let mut licences: Vec<&str> = Vec::new();
+    for file in files {
+        if !licences.contains(&file.licence.as_str()) {
+            licences.push(&file.licence);
         }
     }
-    if let Some(tile) = needs.seconds_per_tile {
-        let on = if cfg!(target_os = "macos") { tr.t("on an Apple M4") } else { tr.t("on an RTX 3070") };
-        let mut time = format!("{} {} {on}", tr.t("Each 1024-pixel square of the result takes about"), crate::panels::duration_text(tr, tile));
-        if let Some(setup) = needs.setup_seconds {
-            time.push_str(&format!(
-                ", {} {} {}",
-                tr.t("and its first run after RePixel starts takes about"),
-                crate::panels::duration_text(tr, setup),
-                tr.t("more to prepare")
-            ));
+    let _ = FieldGroup::new(tr.t("Model details")).show(ui, |ui, _| {
+        summary_row(ui, tr.t("Model"), facts.name.clone(), None);
+        summary_row(ui, tr.t("Made by"), facts.maker.clone(), None);
+        if let Some(parameters) = facts.parameters {
+            summary_row(ui, tr.t("Parameters"), count(parameters), None);
         }
-        time.push('.');
-        lines.push(time);
+        if let Some(decoder) = &facts.decoder {
+            let help = format!("{} {} \u{b7} {}", tr.t("By"), decoder.maker, tr.t("{} parameters").replace("{}", &count(decoder.parameters).to_lowercase()));
+            summary_row(ui, tr.t("Decoder"), decoder.name.clone(), Some(Help::Text(Label::from(help))));
+        }
+        if let Some(precision) = &facts.precision {
+            let help = facts.published_precision.as_ref().map(|p| Help::Text(Label::from(tr.t("Converted from {} when installing").replace("{}", p))));
+            summary_row(ui, tr.t("Precision"), tr.t("{} weights").replace("{}", precision), help);
+        }
+        if let Some(method) = &facts.method {
+            summary_row(ui, tr.t("How it works"), tr.t(method), None);
+        }
+        if !facts.scales.is_empty() {
+            let scales: Vec<String> = facts.scales.iter().map(|s| format!("{s}\u{d7}")).collect();
+            summary_row(ui, tr.t("Scales"), scales.join(", "), None);
+        }
+        summary_row(ui, tr.t("Licences"), licences.join(" \u{b7} "), None);
+        if let Some(training) = &facts.training {
+            summary_row(ui, tr.t("Training data"), tr.t(training), None);
+        }
+    });
+}
+
+/// Why a large model cannot be installed here, for the window's one notice: the first reason, the others, and whether
+/// the disk is the one that is short (which another models folder fixes). Reasons the figures show are said briefly;
+/// any other is the engine's own sentence.
+fn problems(tr: &Tr, needs: &repixel_engine::Needs, refusal: &str) -> (String, Vec<String>, bool) {
+    let gb = |bytes: u64| format!("{:.1} GB", bytes as f64 / 1e9);
+    let mut reasons = Vec::new();
+    let full_disk = needs.disk_free.is_some_and(|free| free < needs.disk);
+    if let Some(free) = needs.disk_free.filter(|_| full_disk) {
+        reasons.push(tr.t("Not enough disk space. Free up {}, or keep models on another drive.").replace("{}", &gb(needs.disk - free)));
     }
-    lines
+    if needs.card_memory.zip(needs.card_memory_here).is_some_and(|(wanted, here)| whole_gb(here) < wanted >> 30) {
+        reasons.push(tr.t("This graphics card has too little memory of its own."));
+    }
+    if needs.memory_here.is_some_and(|here| whole_gb(here) < needs.memory >> 30) {
+        reasons.push(tr.t("This computer has too little memory."));
+    }
+    let first = if reasons.is_empty() { refusal.to_owned() } else { reasons.remove(0) };
+    (first, reasons, full_disk)
 }
 
 /// A size in decimal units: "8.1 GB", "349 MB", "233 KB".
