@@ -18,6 +18,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 | [4](#4-a-flatpak-for-linux) | A Flatpak for Linux | Linux | 2026-12-11 | Planned |
 | [5](#5-choose-where-models-are-installed) | Choose where models are installed | Models | by many people | In progress |
 | [6](#6-remove-dust-and-scratches-from-film-scans) | Remove dust and scratches from film scans | Restoration | 2026-12-12, [GitHub #13](https://github.com/juansebsol/re-pixel/issues/13) | New |
+| [7](#7-keep-the-original-files-date) | Keep the original file's date | Export | 2026-12-14, [GitHub #19](https://github.com/juansebsol/re-pixel/issues/19) | New |
 
 ## 1. Choose which graphics card runs the models
 
@@ -112,6 +113,24 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
   - testing on real film scans that their owners are free to share.
 - **Code:** a new step before enlarging, like compression repair (`RepairTiles` in `crates/enhancement/src/lib.rs`,
   `repair_feature` in `crates/inference/src/feature.rs`).
+- **Status:** New.
+
+## 7. Keep the original file's date
+
+- **Asked:** 2026-12-14 in [GitHub issue #19](https://github.com/juansebsol/re-pixel/issues/19).
+- **What they want:** an option to give every processed image the same date as the original file.
+- **Today:** an export is a new file, so it gets the date it was written. Export also writes only the colour
+  profile, so the original's EXIF data, including the date the photo was taken, is not copied either.
+- **What it would take:**
+  - an export option, remembered between runs: after writing the result, set its modified date (and its created
+    date on Windows and a Mac; Linux files have none to set) to the original's, through the standard library's
+    file times, with no new dependency;
+  - the option in the export settings, in the CLI and in the export command's arguments, so automation can use it;
+  - asking whether the file's date is enough: photo libraries mostly sort by the date taken inside the photo
+    (EXIF), and copying that means writing the original's metadata into the export, a larger change;
+  - a test that an export with the option has the original's modified date.
+- **Code:** `write_export` in `crates/image-io/src/export.rs`, `ExportSpec` in `crates/core/src/export.rs`, and
+  the `export.run` and `export.run_selection` commands in `crates/engine/src/commands/mod.rs`.
 - **Status:** New.
 
 ## Adding a request
