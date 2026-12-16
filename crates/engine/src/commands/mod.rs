@@ -83,7 +83,8 @@ pub enum Command {
     #[serde(rename = "enhance.set_scale")]
     EnhanceSetScale { request: ScaleRequest },
     /// Sets what is treated as each picture's real detail: measured (auto), the picture as it is (full), or a
-    /// shrink by 2 to 4 for a picture that was enlarged before.
+    /// shrink by 2 to 4 for a picture that was enlarged before. The fine-detail model, which draws detail of its own,
+    /// takes an `auto` picture as it is.
     #[serde(rename = "enhance.set_detail")]
     EnhanceSetDetail { detail: SourceDetail },
     /// Chooses the model enhancements use.
@@ -395,7 +396,7 @@ pub const COMMANDS: &[CommandInfo] = &[
     },
     CommandInfo {
         id: "enhance.set_detail",
-        summary: "Set what counts as a picture's real detail: measured, as it is, or shrunk 2-4x for a picture enlarged before",
+        summary: "Set what counts as a picture's real detail: measured (fine detail takes it as it is), as it is, or shrunk 2-4x for a picture enlarged before",
         kind: CommandKind::Change,
         args: Some(r#"{"detail": {"mode": "auto"} | {"mode": "full"} | {"mode": "shrink", "factor": 2}}"#),
         needs_selection: false,
@@ -656,8 +657,8 @@ pub enum Outcome {
         model: UpscaleModel,
         /// The native scale it would run at.
         scale: u32,
-        /// Model passes and tiles over all of them. A picture whose real detail is measured (`auto`) is counted as
-        /// taken whole: the most it can be.
+        /// Model passes and tiles over all of them. A picture whose real detail is measured (`auto`) is counted at
+        /// the shrink that makes the most work, as its pixels are not read; the fine-detail model takes it as it is.
         passes: u32,
         tiles: u32,
         /// Seconds a tile takes: measured on this computer in this session, or else a typical figure (`measured`

@@ -91,8 +91,8 @@ enum Cmd {
         /// x4plus, about twice as fast, softer; `models download photo-faster` fetches it).
         #[arg(long, value_enum, default_value_t = PhotoVersionArg::Detailed)]
         photo_version: PhotoVersionArg,
-        /// The picture's real detail: auto (shrink a picture that was enlarged before), full (as it is), or 2, 3, 4
-        /// (shrink by that much first).
+        /// The picture's real detail: auto (shrink a picture that was enlarged before; fine-detail takes it as it
+        /// is), full (as it is), or 2, 3, 4 (shrink by that much first).
         #[arg(long, default_value = "auto", value_parser = parse_detail)]
         detail: SourceDetail,
         /// Restore faces after enlarging (needs the face model: `repixel-cli models download faces`).

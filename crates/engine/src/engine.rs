@@ -527,13 +527,11 @@ impl Engine {
         let settings = image.settings;
         let model = settings.model.resolve(self.state.photo_version);
         let runner = self.runner(settings.model).ok_or(EngineError::Unavailable { command: "enhance.estimate", reason: NO_AI })?;
-        let detail = match settings.detail {
-            repixel_core::SourceDetail::Shrink { factor } => factor,
-            _ => 1,
-        };
-        // A request the picture cannot take is refused as `enhance.run` refuses it; anything else is the model's.
+        // A request the picture cannot take is refused as `enhance.run` refuses it; anything else is the model's. A
+        // measured real detail is counted at its most work: the pixels are not read here.
         let _ = settings.scale.target_for(image.input())?;
-        let work = repixel_enhancement::workload(runner.as_ref(), image.input(), settings.scale, detail).map_err(|e| EngineError::NotReady(e.to_string()))?;
+        let work =
+            repixel_enhancement::workload(runner.as_ref(), image.input(), settings.scale, settings.detail).map_err(|e| EngineError::NotReady(e.to_string()))?;
         let expected = self.expected(model);
         let setup_seconds = expected.map_or(0.0, |t| t.setup);
         Ok(Outcome::Estimate {
