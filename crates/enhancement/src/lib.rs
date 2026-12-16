@@ -13,12 +13,14 @@
 //!
 //! A picture that was enlarged before holds its detail at a coarser scale than its pixels, which a model cannot use
 //! ([`SourceDetail`]). The pipeline can shrink it to its real detail size first ([`detail_scale`] measures it) and
-//! then run the model in chained passes up to the size asked for. A model whose output depends on the whole tile
-//! (a normalisation) cannot be tiled exactly; its tiles are blended ([`TileRunner::blends`]), and a picture that fits
-//! in one tile runs whole. A model that takes one tile size and draws detail of its own (a diffusion model) runs on
-//! fixed windows that overlap by a quarter ([`TileRunner::windows`]): a picture smaller than a window is padded by
-//! repeating its edge and cropped after, and the windows are blended by a Hann window kept at full weight on the
-//! picture's border, so a picture that fits one window gives the same result tiled and whole.
+//! then run the model in chained passes up to the size asked for; a model that draws detail of its own takes the
+//! picture as it is when the real detail is measured ([`TileRunner::shrinks_to_real_detail`]). A model whose output
+//! depends on the whole tile (a normalisation) cannot be tiled exactly; its tiles are blended
+//! ([`TileRunner::blends`]), and a picture that fits in one tile runs whole. A model that takes one tile size and
+//! draws detail of its own (a diffusion model) runs on fixed windows that overlap by a quarter
+//! ([`TileRunner::windows`]): a picture smaller than a window is padded by repeating its edge and cropped after, and
+//! the windows are blended by a Hann window kept at full weight on the picture's border, so a picture that fits one
+//! window gives the same result tiled and whole.
 
 #![forbid(unsafe_code)]
 // No panic path in production code: malformed input reports an error (Craft house rules).
@@ -58,6 +60,9 @@ const DETAIL_TOLERANCE: f64 = 1.5;
 /// The largest centre region [`detail_scale`] measures, per edge, to stay quick on large pictures.
 const DETAIL_SAMPLE: usize = 1024;
 
+/// The smallest picture edge [`detail_scale`] measures; a smaller picture is taken as it is.
+const DETAIL_MIN: u32 = 64;
+
 /// Runs one tile of an image-to-image model.
 pub trait TileRunner: Send + Sync {
     /// The model's name when it can run, or a sentence saying why it cannot.
@@ -89,6 +94,13 @@ pub trait TileRunner: Send + Sync {
     fn windows_at(&self, scale: u32) -> Option<Windows> {
         let _ = scale;
         self.windows()
+    }
+    /// Whether a picture whose real detail is measured ([`SourceDetail::Auto`]) is shrunk to it first for this model,
+    /// as for most (the default). A model that draws detail of its own (a generative one) answers `false` and takes
+    /// the picture as it is: it draws from a soft picture anyway, and a shrink would chain passes that redraw its own
+    /// drawing. A shrink asked for ([`SourceDetail::Shrink`]) still applies.
+    fn shrinks_to_real_detail(&self) -> bool {
+        true
     }
     /// Starts `w × h` RGB8 pixels.
     fn start(&self, rgb: Vec<u8>, w: u32, h: u32) -> Result<Box<dyn RunningTile>, String>;
@@ -153,6 +165,10 @@ impl TileRunner for WithOptions<'_> {
 
     fn windows_at(&self, scale: u32) -> Option<Windows> {
         self.runner.windows_at(scale)
+    }
+
+    fn shrinks_to_real_detail(&self) -> bool {
+        self.runner.shrinks_to_real_detail()
     }
 
     fn start(&self, rgb: Vec<u8>, w: u32, h: u32) -> Result<Box<dyn RunningTile>, String> {
@@ -268,6 +284,11 @@ impl TileRunner for ModelTiles {
         self.inference.windows(self.model, scale).map(Windows::quarter_overlap)
     }
 
+    /// The fine-detail model draws detail of its own: it takes a picture as it is unless a shrink is asked for.
+    fn shrinks_to_real_detail(&self) -> bool {
+        self.model != UpscaleModel::FineDetail
+    }
+
     fn start(&self, rgb: Vec<u8>, w: u32, h: u32) -> Result<Box<dyn RunningTile>, String> {
         self.start_with(rgb, w, h, &TileOptions::default())
     }
@@ -318,6 +339,10 @@ impl TileRunner for AtScale<'_> {
 
     fn windows_at(&self, scale: u32) -> Option<Windows> {
         self.runner.windows_at(scale)
+    }
+
+    fn shrinks_to_real_detail(&self) -> bool {
+        self.runner.shrinks_to_real_detail()
     }
 
     fn start(&self, rgb: Vec<u8>, w: u32, h: u32) -> Result<Box<dyn RunningTile>, String> {
@@ -417,8 +442,8 @@ pub fn upscale(
         return Err(EnhanceError::Model(format!("a model scale of {:?}", runner.scales())));
     }
     let k = match detail {
-        SourceDetail::Auto => detail_scale(picture.rgba, w, h),
-        SourceDetail::Full => 1,
+        SourceDetail::Auto if runner.shrinks_to_real_detail() => detail_scale(picture.rgba, w, h),
+        SourceDetail::Auto | SourceDetail::Full => 1,
         SourceDetail::Shrink { factor } => factor,
     };
     let start = (w.div_ceil(k).max(1), h.div_ceil(k).max(1));
@@ -467,8 +492,7 @@ fn plan_passes(runner: &dyn TileRunner, start: (u32, u32), target: (u32, u32)) -
 }
 
 /// What a run would do, worked out before it starts: the native scale `runner` would run at, how many passes and how
-/// many tiles. `detail` is the shrink applied first (1 for a picture taken as it is; [`SourceDetail::Auto`] measures
-/// pixels, so an estimate takes 1, the most work).
+/// many tiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Workload {
     pub scale: u32,
@@ -476,10 +500,33 @@ pub struct Workload {
     pub tiles: u32,
 }
 
-/// The [`Workload`] of enlarging a `source`-sized picture to `request` from one `detail`th of its size.
-pub fn workload(runner: &dyn TileRunner, source: Dimensions, request: ScaleRequest, detail: u32) -> Result<Workload, EnhanceError> {
+/// The [`Workload`] of enlarging a `source`-sized picture to `request` with `detail` as [`upscale`] takes it. A
+/// picture whose real detail is measured ([`SourceDetail::Auto`]) is counted at the shrink that makes the most work
+/// (the most tiles, then passes) of those the measure can find, none included, since its pixels are not read here:
+/// a shrink can add a pass and tiles as well as take them away. A model that takes such a picture as it is
+/// ([`TileRunner::shrinks_to_real_detail`]) is counted at its size.
+pub fn workload(runner: &dyn TileRunner, source: Dimensions, request: ScaleRequest, detail: SourceDetail) -> Result<Workload, EnhanceError> {
+    detail.validate()?;
+    let measurable = source.width() >= DETAIL_MIN && source.height() >= DETAIL_MIN;
+    let shrinks = match detail {
+        SourceDetail::Auto if runner.shrinks_to_real_detail() && measurable => 1..=repixel_core::MAX_SHRINK,
+        SourceDetail::Auto | SourceDetail::Full => 1..=1,
+        SourceDetail::Shrink { factor } => factor..=factor,
+    };
+    let mut most: Option<Workload> = None;
+    for k in shrinks {
+        let work = workload_at(runner, source, request, k)?;
+        if most.is_none_or(|m| (work.tiles, work.passes) > (m.tiles, m.passes)) {
+            most = Some(work);
+        }
+    }
+    most.ok_or_else(|| EnhanceError::Invalid("no real-detail shrink to count".to_owned()))
+}
+
+/// The [`Workload`] of enlarging a `source`-sized picture to `request` from one `k`th of its size.
+fn workload_at(runner: &dyn TileRunner, source: Dimensions, request: ScaleRequest, k: u32) -> Result<Workload, EnhanceError> {
     let target = request.target_for(source)?;
-    let k = detail.max(1);
+    let k = k.max(1);
     let start = (source.width().div_ceil(k).max(1), source.height().div_ceil(k).max(1));
     let (tw, th) = (target.width(), target.height());
     let at = AtScale { runner, scale: pick_scale(&runner.scales(), start, (tw, th)) };
@@ -641,7 +688,7 @@ fn run_pass(runner: &dyn TileRunner, pass: Pass<'_>, counter: &mut Counter<'_>, 
 /// is the largest k from 2 that does, or 1 when even halving loses more. Measured on the centre region's luminance.
 pub fn detail_scale(rgba: &[u8], width: u32, height: u32) -> u32 {
     let (w, h) = (width as usize, height as usize);
-    if w < 64 || h < 64 || rgba.len() != w * h * 4 {
+    if width < DETAIL_MIN || height < DETAIL_MIN || rgba.len() != w * h * 4 {
         return 1;
     }
     let (sw, sh) = (w.min(DETAIL_SAMPLE), h.min(DETAIL_SAMPLE));

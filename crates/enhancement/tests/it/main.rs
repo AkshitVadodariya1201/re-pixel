@@ -45,6 +45,8 @@ struct Fake {
     /// For a model with scales 1, 2 and 4 and one output tile side: that side (its windows are the side over the
     /// scale, and a tile's size says its scale).
     several: Option<u32>,
+    /// A model that draws detail of its own, which takes a measured picture as it is.
+    generative: bool,
 }
 
 impl Fake {
@@ -61,6 +63,7 @@ impl Fake {
             blend: false,
             windows: None,
             several: None,
+            generative: false,
         }
     }
 }
@@ -120,6 +123,10 @@ impl TileRunner for Fake {
 
     fn windows_at(&self, scale: u32) -> Option<Windows> {
         self.several.map(|side| Windows::quarter_overlap(side / scale)).or(self.windows)
+    }
+
+    fn shrinks_to_real_detail(&self) -> bool {
+        !self.generative
     }
 
     fn start(&self, rgb: Vec<u8>, w: u32, h: u32) -> Result<Box<dyn RunningTile>, String> {
@@ -305,7 +312,7 @@ fn a_model_with_several_scales_runs_the_smallest_that_reaches_the_size() {
     for (factor, scale) in [(1.0, 1), (2.0, 2), (3.0, 4)] {
         let fake = Fake { several: Some(24), ..Fake::new(0, 4, 24) };
         let request = ScaleRequest::Factor { factor };
-        let planned = workload(&fake, Dimensions::new(30, 20).unwrap(), request, 1).unwrap();
+        let planned = workload(&fake, Dimensions::new(30, 20).unwrap(), request, SourceDetail::Full).unwrap();
         let out = run(&fake, 30, 20, &px, request).unwrap();
         assert_eq!(planned.scale, scale, "{factor}×");
         assert_eq!(planned.tiles, out.tiles, "{factor}×: the estimate counts the tiles the run makes");
@@ -315,4 +322,36 @@ fn a_model_with_several_scales_runs_the_smallest_that_reaches_the_size() {
             assert_eq!(rgb_of(&out.rgba), box_model(&rgb_of(&px), 30, 20, 0, 2), "one pass at its own scale, nothing resampled");
         }
     }
+}
+
+/// `fake` (a fixed-window model with scales 1, 2 and 4) on a picture four times larger than its detail, at 4×, with
+/// `detail`: what was planned before the run, and the run.
+fn plan_and_run(fake: &Fake, detail: SourceDetail) -> (repixel_enhancement::Workload, repixel_enhancement::Enhanced) {
+    let (big, w, h) = enlarged(60, 45, 4);
+    let request = ScaleRequest::Factor { factor: 4.0 };
+    let planned = workload(fake, Dimensions::new(w, h).unwrap(), request, detail).unwrap();
+    let picture = Picture { dimensions: Dimensions::new(w, h).unwrap(), rgba: &big };
+    let out = upscale(fake, picture, request, detail, &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+    (planned, out)
+}
+
+#[test]
+fn the_estimate_of_a_measured_picture_is_never_less_than_its_run() {
+    // Shrunk to its real detail, the picture needs a second pass to reach 4×: more passes and tiles than taken whole.
+    let fake = Fake { several: Some(96), ..Fake::new(0, 4, 96) };
+    let (planned, out) = plan_and_run(&fake, SourceDetail::Auto);
+    assert!(out.detail >= 2 && out.passes >= 2, "the run shrinks it and chains passes: shrink {}, {} passes", out.detail, out.passes);
+    assert!(planned.passes >= out.passes, "the estimate counts the passes: {planned:?} for {} passes", out.passes);
+    assert!(planned.tiles >= out.tiles, "the estimate counts the tiles: {planned:?} for {} tiles", out.tiles);
+}
+
+#[test]
+fn a_model_that_draws_its_own_detail_takes_a_measured_picture_as_it_is() {
+    let fake = Fake { several: Some(96), generative: true, ..Fake::new(0, 4, 96) };
+    let (planned, out) = plan_and_run(&fake, SourceDetail::Auto);
+    assert_eq!((out.detail, out.passes), (1, 1), "not shrunk, one pass: it would redraw its own drawing");
+    assert_eq!((planned.tiles, planned.passes), (out.tiles, out.passes), "the estimate is the run's");
+    let fake = Fake { several: Some(96), generative: true, ..Fake::new(0, 4, 96) };
+    let (_, out) = plan_and_run(&fake, SourceDetail::Shrink { factor: 2 });
+    assert_eq!(out.detail, 2, "a shrink asked for still applies");
 }

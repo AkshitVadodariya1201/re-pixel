@@ -73,11 +73,14 @@ Engine commands for enhancement settings:
 - `enhance.estimate`: what enlarging the selected image would take: the model, its native `scale`, `passes` and
   `tiles`, and, where a tile's time is known, `seconds_per_tile` (`measured` in this session, or else a typical
   figure: the fine-detail model's on an M4), `setup_seconds` for preparing the model the first time it runs after
-  the app starts, and the whole run's `seconds`. A picture whose real detail is measured (`auto`) is counted as taken
-  whole: the most work it can be;
+  the app starts, and the whole run's `seconds`. The estimate does not read the picture's pixels, so a picture whose
+  real detail is measured (`auto`) is counted at the shrink that makes the most work (a shrink can add a pass and
+  tiles); its run may make less. The fine-detail model takes such a picture as it is, so its estimate is the run's;
 - `enhance.set_detail` (`{"detail":{"mode":"auto"}}`, `{"mode":"full"}`, or `{"mode":"shrink","factor":2}` with a
-  factor of 2 to 4): whether the picture is shrunk to its real detail before the model runs. Auto measures it;
-  results report `detail` (the shrink used, 1 for none) and `passes` (model passes run);
+  factor of 2 to 4): whether the picture is shrunk to its real detail before the model runs. Auto measures it,
+  except for the fine-detail model, which draws detail of its own and takes the picture as it is (a shrink would
+  have it redraw its own drawing in a second pass); a shrink asked for applies to every model. Results report
+  `detail` (the shrink used, 1 for none) and `passes` (model passes run);
 - every `enhance.set_*` command changes the **selected image's** settings and those the next image opened starts
   with (only those with nothing selected); other images keep their own. `image.list` and `image.inspect` report each
   image's `settings`; `enhance.run_all` runs each image with its own;

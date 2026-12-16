@@ -1834,7 +1834,7 @@ fn settings(ui: &mut Ui, app: &mut RePixelApp) {
                 }
             });
 
-            let size_help = tr.t("Crop: enhance only part of the picture. The crop button opens a frame over it and the crop panel, where a ratio keeps its proportions.\nScale: how many times larger the result is; Custom sets a width or height in pixels.\nReal detail: a picture that was enlarged before holds less detail than its size. Auto finds its real detail and shrinks it to that first, so the model works on real pixels. As is uses the picture as it is; \u{bd}, \u{2153} and \u{bc} shrink it by that much.");
+            let size_help = tr.t("Crop: enhance only part of the picture. The crop button opens a frame over it and the crop panel, where a ratio keeps its proportions.\nScale: how many times larger the result is; Custom sets a width or height in pixels.\nReal detail: a picture that was enlarged before holds less detail than its size. Auto finds its real detail and shrinks it to that first, so the model works on real pixels; Fine detail, which draws its own, takes it as it is. As is uses the picture as it is; \u{bd}, \u{2153} and \u{bc} shrink it by that much.");
             // The header's crop button, read after the section: its closure lives beside the body's, which edits too.
             let crop_clicked = std::cell::Cell::new(false);
             let size_controls = |ui: &mut Ui| {

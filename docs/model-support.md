@@ -86,6 +86,12 @@ model given it as it is sees only blur and returns it unchanged. The pipeline me
 (RMS); the model then runs on the shrunk picture, in chained passes (at most 3) until the size asked for is reached.
 "As is" never shrinks; ½, ⅓ and ¼ force a shrink.
 
+Fine detail is the exception: with Auto it takes the picture as it is. It draws detail from a soft picture anyway,
+and after a shrink its second pass redraws its own drawing. On a 512-px crop of the shared sample at 4×, Auto found
+¼, so the run made one small window at 128 px and then 9 windows on the model's own result, and drew freckles and
+strands of hair the original does not have (2026-12-11; [progress](progress/2026-12-16-fine-detail-takes-a-measured-picture-as-it-is.md)).
+½, ⅓ and ¼ still shrink it when chosen.
+
 On a 624 × 624 portrait whose face was soft (2026-11-25), Auto found ¼, and the General model then sharpened hair,
 brows and eyes where the picture as it is came back unchanged. The web-photo model gave the most detailed hair but
 invented wrinkles and smears on a face of about 60 px of real detail. Faces that small need a face-restoration
