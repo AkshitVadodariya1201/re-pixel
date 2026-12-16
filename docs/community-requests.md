@@ -17,6 +17,7 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 | [3](#3-a-background-mode-that-leaves-room-for-other-programs) | A background mode that leaves room for other programs | Graphics cards | 2026-12-11, Reddit | New |
 | [4](#4-a-flatpak-for-linux) | A Flatpak for Linux | Linux | 2026-12-11 | Planned |
 | [5](#5-choose-where-models-are-installed) | Choose where models are installed | Models | by many people | In progress |
+| [6](#6-remove-dust-and-scratches-from-film-scans) | Remove dust and scratches from film scans | Restoration | 2026-12-12, [GitHub #13](https://github.com/juansebsol/re-pixel/issues/13) | New |
 
 ## 1. Choose which graphics card runs the models
 
@@ -93,6 +94,25 @@ To suggest something, [open an issue](https://github.com/juansebsol/re-pixel/iss
 - **Code:** `crates/inference/src/folder.rs`, `crates/ui-egui/src/preferences.rs`, and the `models.folder`,
   `models.set_folder` and `models.reset_folder` commands in `crates/engine`.
 - **Status:** In progress.
+
+## 6. Remove dust and scratches from film scans
+
+- **Asked:** 2026-12-12 in [GitHub issue #13](https://github.com/juansebsol/re-pixel/issues/13), by someone who
+  scans film. The tool they use now removes dust well but softens the rest of the picture.
+- **What they want:** dust spots and scratches removed, especially from film scans, without losing detail anywhere
+  else.
+- **Today:** RePixel has nothing for dust or scratches. Compression repair and denoise are made for JPEG artefacts
+  and grain, so they leave dust spots in place.
+- **What it would take:**
+  - finding the dust and scratches and marking them, so that only those pixels change and the rest of the picture
+    stays exactly as it was;
+  - filling the marked spots from the picture around them, at full resolution;
+  - a model for each step, if one is used, checked as [model support](model-support.md) asks: licence, comparison
+    with its reference, measured speed. None has been chosen yet;
+  - testing on real film scans that their owners are free to share.
+- **Code:** a new step before enlarging, like compression repair (`RepairTiles` in `crates/enhancement/src/lib.rs`,
+  `repair_feature` in `crates/inference/src/feature.rs`).
+- **Status:** New.
 
 ## Adding a request
 
