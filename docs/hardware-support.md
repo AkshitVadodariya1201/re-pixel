@@ -12,12 +12,14 @@ detail ran through Burn on Vulkan. General and Art ran on the processor through 
 In the window, Photo, General with Faces and Fine detail have run
 ([2026-12-09](progress/2026-12-09-windows-card-memory-and-window.md),
 [2026-12-09](progress/2026-12-09-windows-every-model.md), [2026-12-09](progress/2026-12-09-fine-detail-on-pcs.md)).
-Fine detail is offered on Windows PCs with a graphics card with at least 8 GB of its own memory and at least 16 GB of
-memory ([below](#fine-detail-on-a-pc-2026-12-09-rtx-3070-8-gb)). On Linux (a preview since 0.3.0) the window has run
-from source on one desktop, KDE on Wayland ([issue 7](https://github.com/juansebsol/re-pixel/issues/7)), and the
-packages are installed and their CLI run on GitHub's Ubuntu and Fedora machines, x86_64 and aarch64, which have no
-graphics card ([progress](progress/2026-12-11-linux-packages.md)). No model has been measured there, and Fine detail is
-refused before anything is downloaded.
+Fine detail is offered on Windows PCs with a graphics card with at least 4 GB of its own memory and at least 16 GB of
+memory ([below](#fine-detail-on-a-pc-2026-12-09-rtx-3070-8-gb), [4 GB](#fine-detail-on-a-4-gb-card-2026-12-11)). On
+Linux (a preview since 0.3.0) the window has run from source on one desktop, KDE on Wayland
+([issue 7](https://github.com/juansebsol/re-pixel/issues/7)), and the packages are installed and their CLI run on
+GitHub's Ubuntu and Fedora machines, x86_64 and aarch64, which have no graphics card
+([progress](progress/2026-12-11-linux-packages.md)). Fine detail is refused there before anything is downloaded. In
+a community test with that check removed, it ran on an AMD Radeon RX 7900 XT: a 410 × 531 image enlarged 4× to
+1640 × 2124 in 429.4 s, without errors (reported 2026-12-15). No other model has been measured there.
 
 RePixel keeps two questions apart: what draws the window (the framework's wgpu renderer) and what runs a model
 (a Craft AI engine). A GPU that wgpu can draw on is not proof that an engine can run a given network on it. On
@@ -95,8 +97,8 @@ most of its time choosing kernels (autotune, about 17 s here), as the General mo
 
 ## Fine detail on a PC (2026-12-09, RTX 3070 8 GB)
 
-Where a card's memory cannot be read, Fine detail is refused unless the person confirms the card has 8 GB and
-accepts the risk; a card read as smaller is refused outright
+Where a card's memory cannot be read, Fine detail is refused unless the person confirms the card has enough (8 GB
+then, 4 GB since 2026-12-11) and accepts the risk; a card read as smaller is refused outright
 ([progress](progress/2026-12-09-fine-detail-unread-card.md)). No such card has been tried.
 
 Windows 10, NVIDIA RTX 3070 with 8 GB of its own memory (driver 566.03), 64 GB of memory; release build. The
@@ -127,6 +129,38 @@ bf16), and takes turns with the VAE on the card: it waits in the PC's memory whi
   10–12 GB while it runs; what it uses of the PC's memory is the working set above.
 - Tested on this one card only. AMD and Intel cards with 8 GB should run it through the same Vulkan route; none has
   been tried.
+
+## Fine detail on a 4 GB card (2026-12-11)
+
+Since 2026-12-11 Fine detail is offered on Windows PCs whose card has 4 GB of its own
+([progress](progress/2026-12-11-fine-detail-4gb-card.md)). Where the model takes turns with the VAE (on a PC), the
+transformer goes to the card a block at a time and the VAE makes its large layers in strips. Measured through Burn on an
+Apple M4 with the model taking turns as on a PC, a 1024-px tile held at most 2.5 GB of Burn's memory, against 5.0 GB
+before; a warm tile took about as long.
+
+On the RTX 3070 of the section above, the CLI ran at 4× on a 512-px crop of the sample, in 9 tiles. GB here are
+2³⁰ bytes. For a 4 GB card, another program held all but 3.3 GB of the card
+([progress](progress/2026-12-11-fine-detail-4gb-card-on-the-rtx-3070.md)):
+
+| | Before (`main`) | Now | Now, a 4 GB card simulated |
+|---|---|---|---|
+| First tile | 122 s | 82 s | 82 s |
+| Each further tile | 45–46 s | 45 s | 46–47 s |
+| The process's card memory, first tile, peak | 6.95 GB dedicated, 0.23 GB shared | 4.61 GB dedicated, 0.05 GB shared | 3.46 GB dedicated, 1.24 GB shared |
+| The same, every further tile | at most 5.16 GB dedicated | at most 2.61 GB dedicated | at most 2.61 GB dedicated, 0.06 GB shared |
+| The whole card (`nvidia-smi`), peak | 7.64 of 8 GB | 5.42 of 8 GB | 7.64 of 8 GB |
+
+- **The first tile of each session needs more than a 4 GB card has, for a few moments.**
+  - Burn times its kernels in the first tile. For moments of under a second, about 4 s in all, the process held up
+    to 4.61 GB.
+  - With the card held, Windows moved what did not fit to the PC's memory (shared) instead of failing. The run
+    finished, and the first tile was no slower.
+  - Burn's timings are not kept between sessions (its `persistence` feature is off), so every session's first tile
+    does this again.
+- **After the first tile, the process stays under 2.7 GB of the card.**
+- **The strips cost no time here.** Tiles took as long as before.
+- **Tried on this one card only.** No real card with 4 GB has been tried. The simulated card still ran at the
+  RTX 3070's speed, and cards with 4 GB are older and slower.
 
 ## Faces (2026-11-25, Apple M4, `GFPGANv1.4`, float32)
 
