@@ -121,7 +121,11 @@ Engine commands for enhancement:
   (`folder`), the memory it needs (`memory`)
   and this computer's (`memory_here`), why it cannot be installed here when it cannot (`refusal`, which the download
   is refused with), and a tile's typical time on an Apple M4 with the preparing its first run adds
-  (`seconds_per_tile`, `setup_seconds`). The panel shows them in a window before the download;
+  (`seconds_per_tile`, `setup_seconds`). For `fine_detail` and `faces` it adds `facts`, what the model is: `name`,
+  `maker`, `parameters`, its `decoder` (`name`, `maker`, `parameters`), the `precision` RePixel keeps its weights in
+  and the `published_precision` it converts them from, its `method`, `scales` and what its publisher says of its
+  `training` data, each where known. The panel shows them in a window before the download (the facts on its Model
+  details tab), and `repixel-cli models terms` prints them first;
 - `models.set_photo_version` (`{"version":"detailed"}` or `"faster"`): which model Photo runs for every image, as
   Preferences' Photo model sets it; an image keeps Photo as its choice, and the version is fixed when an enhancement
   is queued;

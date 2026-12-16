@@ -1,6 +1,6 @@
 //! The engine: state, services, the command dispatcher and the event queue.
 
-use crate::commands::{Availability, Command, DownloadModel, FileTerms, ModelElsewhere, Needs, Outcome, SaveTo, Skipped, UnreadCard};
+use crate::commands::{Availability, Command, DownloadModel, FileTerms, ModelElsewhere, ModelFacts, ModelPart, Needs, Outcome, SaveTo, Skipped, UnreadCard};
 use crate::error::EngineError;
 use crate::events::Event;
 use crate::jobs::{EnhanceTask, Runners, Task, Timing, Update, Work, Worker};
@@ -590,7 +590,18 @@ impl Engine {
             seconds_per_tile: typical.map(|t| t.tile),
             setup_seconds: typical.map(|t| t.setup),
         });
-        Ok(Outcome::Terms { files, bytes: download.bytes, needs })
+        let facts = download.facts.map(|f| ModelFacts {
+            name: f.name,
+            maker: f.maker,
+            parameters: f.parameters,
+            decoder: f.decoder.map(|d| ModelPart { name: d.name, maker: d.maker, parameters: d.parameters }),
+            published_precision: f.published_precision,
+            precision: f.precision,
+            method: f.method,
+            scales: f.scales,
+            training: f.training,
+        });
+        Ok(Outcome::Terms { files, bytes: download.bytes, needs, facts })
     }
 
     /// Where models download and install to, and the models RePixel runs from another folder.

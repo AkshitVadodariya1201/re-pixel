@@ -690,12 +690,15 @@ pub enum Outcome {
     Installed { which: UpscaleModel, model: String, bound: bool },
     /// The face model was installed; `bound` says whether the face tool now uses it.
     FacesInstalled { model: String, bound: bool },
-    /// What downloading a model fetches, and on what terms; for a large model, what installing it needs.
+    /// What downloading a model fetches, and on what terms; for a large model, what installing it needs; for the models
+    /// whose download window says so, what the model is.
     Terms {
         files: Vec<FileTerms>,
         bytes: u64,
         #[serde(skip_serializing_if = "Option::is_none")]
         needs: Option<Needs>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        facts: Option<ModelFacts>,
     },
     /// Where models download and install to.
     ModelsFolder {
@@ -782,6 +785,48 @@ pub struct FileTerms {
     pub note: Option<String>,
     /// Whether these terms must be accepted before the download.
     pub accept_required: bool,
+}
+
+/// What a model is, for the person choosing it: its name and maker, its size, the precision RePixel keeps it in, how it
+/// works and what its publisher says of its training.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelFacts {
+    /// Its name as its publisher gives it.
+    pub name: String,
+    /// Who made it.
+    pub maker: String,
+    /// How many parameters its main network has, where that is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<u64>,
+    /// The second network it runs with (its decoder), where it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decoder: Option<ModelPart>,
+    /// The precision of the publisher's file, where RePixel converts it when installing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published_precision: Option<String>,
+    /// The precision RePixel keeps its weights in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub precision: Option<String>,
+    /// How it works, in a sentence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    /// The scales it enlarges by; empty for a model that does not enlarge.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scales: Vec<u32>,
+    /// What its publisher says of its training data.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub training: Option<String>,
+}
+
+/// A second network a model runs with, such as its decoder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelPart {
+    /// What it is.
+    pub name: String,
+    /// Who made it.
+    pub maker: String,
+    /// How many parameters it has.
+    pub parameters: u64,
 }
 
 /// A file that was not opened, and why.

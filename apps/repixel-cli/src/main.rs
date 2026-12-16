@@ -688,8 +688,9 @@ fn text(outcome: &repixel_engine::Outcome) -> String {
             }
             lines.join("\n")
         }
-        Outcome::Terms { files, bytes, needs } => {
-            let mut lines = vec![format!("downloads {} from its publishers:", size(*bytes))];
+        Outcome::Terms { files, bytes, needs, facts } => {
+            let mut lines = facts.as_ref().map(describe_facts).unwrap_or_default();
+            lines.push(format!("downloads {} from its publishers:", size(*bytes)));
             for f in files {
                 let accept = if f.accept_required { " (must be accepted)" } else { "" };
                 lines.push(format!("  {} ({}, {}): {}{accept}", f.file, size(f.bytes), f.host, f.licence));
@@ -706,6 +707,46 @@ fn text(outcome: &repixel_engine::Outcome) -> String {
             lines.join("\n")
         }
     }
+}
+
+/// What a model is, in lines: its name and maker, then its size, precision, method, scales and training data where
+/// they are known.
+fn describe_facts(facts: &repixel_engine::ModelFacts) -> Vec<String> {
+    let mut lines = vec![format!("{}, by {}", facts.name, facts.maker)];
+    let mut size = facts.parameters.map(|n| format!("{} parameters ({})", about_count(n), short_count(n))).unwrap_or_default();
+    if let Some(decoder) = &facts.decoder {
+        let with = format!("{} by {} ({})", decoder.name, decoder.maker, short_count(decoder.parameters));
+        size = if size.is_empty() { with } else { format!("{size}, with {with}") };
+    }
+    if !size.is_empty() {
+        lines.push(format!("  {size}"));
+    }
+    match (&facts.precision, &facts.published_precision) {
+        (Some(kept), Some(published)) => lines.push(format!("  {kept} weights, converted from {published} when installed")),
+        (Some(kept), None) => lines.push(format!("  {kept} weights")),
+        (None, _) => {}
+    }
+    if let Some(method) = &facts.method {
+        lines.push(format!("  {method}"));
+    }
+    if !facts.scales.is_empty() {
+        let scales: Vec<String> = facts.scales.iter().map(|s| format!("{s}\u{d7}")).collect();
+        lines.push(format!("  scales: {}", scales.join(", ")));
+    }
+    if let Some(training) = &facts.training {
+        lines.push(format!("  training data: {training}"));
+    }
+    lines
+}
+
+/// A parameter count to the nearest whole billion or million: "about 4 billion", "about 84 million".
+fn about_count(n: u64) -> String {
+    if n >= 1_000_000_000 { format!("about {} billion", (n + 500_000_000) / 1_000_000_000) } else { format!("about {} million", (n + 500_000) / 1_000_000) }
+}
+
+/// A parameter count to three figures: "3.96 B", "84 M".
+fn short_count(n: u64) -> String {
+    if n >= 1_000_000_000 { format!("{:.2} B", n as f64 / 1e9) } else { format!("{:.0} M", n as f64 / 1e6) }
 }
 
 /// A size in decimal units: "8.1 GB", "349 MB", "233 KB".
