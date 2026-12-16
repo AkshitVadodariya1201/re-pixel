@@ -82,11 +82,12 @@ System Settings → Privacy & Security → Open Anyway. On Windows, choose More 
 
 | | Upscaling models | Fine detail |
 |---|---|---|
-| **macOS** | Apple silicon | 16 GB of memory |
-| **Windows** | A graphics card for most models; General and Art run without one | A graphics card with 8 GB of its own memory (VRAM), and 16 GB of memory |
-| **Linux** | Not measured yet | Not available yet |
+| **macOS** | Apple silicon | Apple silicon and 16 GB of RAM |
+| **Windows** | A graphics card for most models; General and Art run without one | A graphics card with 4 GB of VRAM, and 16 GB of RAM |
+| **Linux** (preview) | Available; not yet measured | Not yet available. Verified in a community test on an AMD Radeon RX 7900 XT |
 
-RePixel checks the requirements before downloading Fine detail and tells you what is missing.
+Fine detail also needs disk space: an 8.1 GB download, about 13 GB free while it installs, and 4.2 GB kept after.
+RePixel checks all of this before downloading Fine detail and tells you what is missing.
 
 **Tested on**
 
@@ -94,8 +95,9 @@ RePixel checks the requirements before downloading Fine detail and tells you wha
 |---|---|---|
 | Apple M4 | General | 1920 × 1280 → 7680 × 5120 in about 10 s |
 | Apple M4 | Fine detail | About 40 s per 1024-px tile |
-| Windows 10, NVIDIA RTX 3070 (8 GB) | Fine detail | About 45 s per 1024-px tile; about 2 minutes for the first |
+| Windows 10, NVIDIA RTX 3070 (8 GB of VRAM) | Fine detail | About 45 s per 1024-px tile, 80 s for the first. Same speed with available VRAM limited to that of a 4 GB card; not yet tested on a 4 GB card |
 | Linux, KDE on Wayland | The app | Runs; models not measured yet |
+| Linux, AMD Radeon RX 7900 XT (community test) | Fine detail | 410 × 531 → 1640 × 2124 (4×) in 429 s |
 
 Full measurements and notes: [docs/hardware-support.md](docs/hardware-support.md).
 
