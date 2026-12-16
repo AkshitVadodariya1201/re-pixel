@@ -96,6 +96,11 @@ precision settings are 41–46 dB apart.
   of the test, not kept): 49.78, 48.62, 48.31 and 46.11 dB from the publisher's pipeline, against a 42 dB bar; Burn
   on the Mac measured 46–50 dB before.
 
+- **GitHub's macOS runner** (pull request 21) twice found `taking_turns_with_the_vae_draws_the_same_tiles` a few
+  values one level apart, where the M4 and the RTX 3070 found the tiles identical. Each block went to the card and
+  ran without a sync between, so Burn could fuse the upload's layout with the block's products and pick other
+  kernels. Each block is now synced onto the card before it runs, as the whole network is when it loads.
+
 ## Not done
 
 - **No Windows run.** The card's figures on a PC (the process's dedicated and shared memory, the first tile

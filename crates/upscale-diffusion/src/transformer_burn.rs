@@ -279,7 +279,10 @@ impl HostTransformer {
     /// The velocity, as [`BurnTransformer::velocity`] gives it, with the blocks sent to `device` one at a time from
     /// the processor's memory, where the weights stay: each block's weights reach the card just before it runs and
     /// leave it once it has, so the card holds one block (about 85 MB in 8 bits) instead of all fifty (4.2 GB). The
-    /// same weights reach the card once per step either way, and each block computes as it does on the card.
+    /// same weights reach the card once per step either way, and each block computes as it does on the card: its
+    /// weights are on the card, laid out, before it runs, as when the whole network is loaded. Left to run together,
+    /// Burn may fuse the upload's layout with the block's products and pick other kernels, which round a little
+    /// differently (seen on GitHub's macOS runner).
     pub(crate) fn velocity_block_by_block(
         &self,
         device: &Device,
@@ -290,7 +293,12 @@ impl HostTransformer {
     ) -> Result<Vec<f32>, Fault> {
         let activations = activations(device);
         let network = self.assemble(Vec::new(), device, activations);
-        network.velocity_through(latent, row, stop, progress, self.blocks.iter().map(|b| b.upload(device, activations)))
+        let blocks = self.blocks.iter().map(|b| {
+            let block = b.upload(device, activations);
+            let _ = device.sync();
+            block
+        });
+        network.velocity_through(latent, row, stop, progress, blocks)
     }
 
     /// The network on `device` with `blocks` already there.
