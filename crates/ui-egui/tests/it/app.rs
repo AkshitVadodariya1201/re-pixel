@@ -189,6 +189,44 @@ fn preferences_opens_with_its_pages_and_settings() {
     }
 }
 
+/// Preferences → Models shows the folder models download to and what the choice means; a folder typed and applied is
+/// where models go from then on, by keyboard, and Reset Section brings the default back.
+#[test]
+fn preferences_chooses_the_models_folder_and_goes_back_to_the_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let inference = repixel_inference::Inference::with_store(dir.path().join("ai").join("connections.json")).unwrap();
+    let default = inference.models_folder().unwrap().default;
+    let (mut fixture, app) = window_over(Services::standard(Some(inference)), None);
+    let folder_now = |app: &Shared| match app.borrow_mut().as_mut().unwrap().engine_query(Command::ModelsFolder) {
+        Ok(repixel_engine::Outcome::ModelsFolder { folder, chosen, .. }) => (folder, chosen),
+        other => panic!("{other:?}"),
+    };
+    run(&app, AppCommands::Preferences);
+    settle_until(&mut fixture, |t| t.iter().any(|s| s == "Models"));
+    let page = fixture.by_label("Models").expect("Preferences has a Models page");
+    fixture.click(&page).settle();
+    let shown = texts(&fixture);
+    assert!(shown.iter().any(|t| t.contains("installed models stay where they are")), "what the choice means: {shown:?}");
+    let chosen = dir.path().join("big disk");
+    let field = fixture.by_label("Models folder").expect("the folder field is named by its label");
+    fixture.click(&field).settle();
+    // Tab commits the field (Enter would press OK, which applies and closes the window).
+    fixture.type_text(&chosen.to_string_lossy()).key(craft::egui::Key::Tab, craft::egui::Modifiers::NONE).settle();
+    assert!(!folder_now(&app).1, "nothing changes before Apply");
+    let apply = fixture.by_label("Apply").expect("Apply");
+    fixture.click(&apply).settle();
+    let (folder, is_chosen) = folder_now(&app);
+    assert!(is_chosen && folder.ends_with("big disk"), "{folder:?}");
+    assert!(texts(&fixture).iter().any(|t| t.starts_with("Models download to")), "the change is said");
+    let reset = fixture.by_label("Reset Section").expect("a way back to the default");
+    fixture.click(&reset).settle();
+    let apply = fixture.by_label("Apply").expect("Apply");
+    fixture.click(&apply).settle();
+    let (folder, is_chosen) = folder_now(&app);
+    assert!(!is_chosen && folder == default, "{folder:?}");
+    assert!(chosen.is_dir(), "the folder chosen before is left as it is");
+}
+
 #[test]
 fn about_names_the_app_and_its_version() {
     let (mut fixture, app) = window();
@@ -237,6 +275,46 @@ fn macos_draws_no_in_window_menu_bar() {
     fixture.settle();
     let shown = texts(&fixture);
     assert!(!shown.iter().any(|t| t == "Help"), "{shown:?}");
+}
+
+/// Where RePixel draws the window's frame itself (Windows, and Linux desktops that leave it to the app), the title
+/// bar's Close button asks the window to close, as File › Quit does: the framework's bar only reports the click
+/// (issue #7). The window is given Windows' caption buttons, as the app's frame decision gives it there.
+#[test]
+fn the_title_bars_close_button_asks_the_window_to_close() {
+    use craft::window::policy::{CaptionFamily, Captions, Decision, Desktop, DesktopKind, Frame};
+    let ctx = craft::egui::Context::default();
+    // The accessibility tree, to find the Close button by its name.
+    ctx.enable_accesskit();
+    let captions = Captions { family: CaptionFamily::Windows, layout: craft::window::Layout::default() };
+    let desktop = Desktop { kind: DesktopKind::Other, ssd: None, gtk_theme: None, icon_theme: None };
+    let decision = Decision { frame: Frame::Integrated(captions), overridden: None, desktop };
+    let system = Arc::new(craft::window::system::NoWindows);
+    craft::ui::install(&ctx, craft::ui::InstallSpec::new(craft::host::target::ShellInfo::default(), system).frame(decision)).unwrap();
+    let mut frames = craft::ui::testing::Frames::over(ctx.clone());
+    frames.screen(craft::egui::Vec2::new(1280.0, 800.0));
+    let mut app = RePixelApp::new(Engine::new(Services::standard(None)), Tr::english()).with_host(&ctx);
+    let asked = std::cell::Cell::new(false);
+    let mut show = |ui: &mut craft::egui::Ui| {
+        app.show(ui);
+        // What the window was asked to do in this pass, before the frame hands it on.
+        if ui.ctx().viewport(|v| v.commands.contains(&craft::egui::ViewportCommand::Close)) {
+            asked.set(true);
+        }
+    };
+    for _ in 0..3 {
+        frames.frame(vec![], &mut show);
+    }
+    assert!(!asked.get(), "nothing asked the window to close yet");
+    let tree = frames.tree();
+    let close = tree
+        .keys()
+        .into_iter()
+        .find(|&k| craft::ui::testing::access::name(&tree, k) == Some("Close"))
+        .and_then(|k| tree.bounds_of(k))
+        .expect("the title bar has a Close button");
+    craft::ui::testing::pointer::click(&mut frames, close.center(), &mut show);
+    assert!(asked.get(), "Close was clicked, yet the window was not asked to close");
 }
 
 /// A stand-in model: nearest neighbour at 4×, each tile done at once.

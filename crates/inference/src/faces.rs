@@ -22,21 +22,22 @@ pub struct FacesInstalled {
 }
 
 impl Inference {
-    /// The folder the face tool's files go to.
-    fn face_folder(&self) -> PathBuf {
-        self.models.join(FACE_FOLDER)
-    }
-
     /// Installs GFPGAN from its checkpoint at `pth` (`GFPGANv1.4.pth`), with the face finder
     /// (`face_detection_yunet_2023mar.onnx`) in the same folder: both are checked against the published files, copied
     /// into the models folder when they are elsewhere, the checkpoint converted to safetensors (without executing it)
     /// and loaded on the graphics card, and the face tool registered with the shared client. The tool is bound to it
     /// only if nothing else was chosen.
     pub fn install_faces_from(&self, pth: &Path) -> Result<FacesInstalled, InferenceError> {
+        self.install_faces_in(pth, &self.models_for_writing()?)
+    }
+
+    /// [`Inference::install_faces_from`] into the models folder `models`.
+    pub(crate) fn install_faces_in(&self, pth: &Path, models: &Path) -> Result<FacesInstalled, InferenceError> {
         let install = InferenceError::Install;
         let files = files(Downloadable::Faces)?;
         let source = pth.parent().ok_or_else(|| install("the checkpoint has no folder".to_owned()))?;
-        let folder = self.face_folder();
+        self.refuse_second_copy(Downloadable::Faces, models)?;
+        let folder = models.join(FACE_FOLDER);
         std::fs::create_dir_all(&folder).map_err(|e| install(format!("the models folder could not be made: {}", e.kind())))?;
         let same = |a: &Path, b: &Path| std::path::absolute(a).ok().is_some_and(|a| std::path::absolute(b).ok().is_some_and(|b| a == b));
         for file in &files {

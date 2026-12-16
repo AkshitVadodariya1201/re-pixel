@@ -4,7 +4,7 @@
 //! unless the person says the card has enough and accepts the risk ([`UnreadCard`]). A card whose memory is read and is
 //! too small is refused outright.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::card::{self, Card};
 
@@ -172,6 +172,8 @@ pub struct Room {
     pub disk: u64,
     /// The free disk now on the disk that holds the models; `None` where it cannot be read.
     pub disk_free: Option<u64>,
+    /// The models folder whose disk that is: the one models go into now; `None` where it is not known.
+    pub folder: Option<PathBuf>,
     /// The memory the model needs, in bytes.
     pub memory: u64,
     /// This computer's memory; `None` where it cannot be read.
@@ -217,6 +219,7 @@ pub(crate) fn fine_detail_room(computer: &Computer, free: Option<u64>, writes: u
     Room {
         disk: writes.saturating_add(DISK_MARGIN),
         disk_free: free,
+        folder: None,
         memory: FINE_DETAIL_MIN_MEMORY,
         memory_here: computer.memory,
         card_memory: pc.then_some(FINE_DETAIL_MIN_CARD_MEMORY),

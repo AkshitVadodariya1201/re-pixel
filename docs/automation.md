@@ -29,6 +29,9 @@ repixel-cli upscale --model photo dog.jpg                 # enlarge with it: the
 repixel-cli models download art                           # the art model (drawings, anime, cartoons)
 repixel-cli upscale --model art drawing.png               # enlarge with it
 repixel-cli models download fine-detail                   # the fine-detail model (8.1 GB fetched, 4.2 GB kept; a Mac with 16 GB)
+repixel-cli models folder                                 # where models download and install to, and models used from another folder
+repixel-cli models folder "/Volumes/Big/AI models"        # models go there from now on (shared with the other Craft apps)
+repixel-cli models folder --default                       # back to the default folder
 repixel-cli upscale --model fine-detail --creativity 2 photo.jpg   # draw new detail, gently; prints what it will take first
 repixel-cli upscale --denoise 40 --repair-compression 70 photo.jpg   # keep more grain; repair JPEG first
 repixel-cli upscale --crop 400,300,1280,720 photo.jpg   # enlarge only the 1280 × 720 part whose top-left is at 400, 300
@@ -114,7 +117,8 @@ Engine commands for enhancement:
   (`"devices": "Metal GPU"`);
 - `models.terms` (`{"model":"faces"}`, or `general`, `web_photo`): each file the download fetches, its size, site and terms, and whether the
   terms must be accepted (`{"result":"terms","files":[…],"bytes":…}`). For `fine_detail` it adds `needs`: the free
-  disk the install needs while it converts (`disk`) and what is free (`disk_free`), the memory it needs (`memory`)
+  disk the install needs while it converts (`disk`), what is free (`disk_free`) on the disk of the models folder
+  (`folder`), the memory it needs (`memory`)
   and this computer's (`memory_here`), why it cannot be installed here when it cannot (`refusal`, which the download
   is refused with), and a tile's typical time on an Apple M4 with the preparing its first run adds
   (`seconds_per_tile`, `setup_seconds`). The panel shows them in a window before the download;
@@ -127,7 +131,19 @@ Engine commands for enhancement:
   downloads a model from its publishers as a background job (`"kind":"download"`, named after the model, progress in
   KiB, no image), checks each file's size and SHA-256, converts and installs it. The face model's download is refused
   without `accept_terms`; the upscale models have no terms to accept. A download of a model already under way is
-  returned instead of a second one. The job's `output` is the model's name when it is installed.
+  returned instead of a second one. The job's `output` is the model's name when it is installed. Downloads go into
+  the models folder (`models.folder`); a download is refused at once while a chosen folder is missing, and while the
+  model is installed and in use from another folder, so it is never kept twice;
+- `models.folder`: where models download and install to:
+  `{"result":"models_folder","folder":…,"default":…,"chosen":true|false,"missing":true|false,"elsewhere":[{"model":"Fine detail","folder":…,"bytes":…}]}`.
+  `chosen` is false for the default folder (the one the shared AI layer suggests); `missing` says a chosen folder
+  is not there now (its drive not connected), and downloads and installs wait for it; `elsewhere` lists the models
+  RePixel runs from another folder, where they stay;
+- `models.set_folder` (`{"path":"/Volumes/Big/AI models"}`, a full path): models download and install there from now
+  on. The folder is made when it is not there and must take a file. The choice is kept in the shared AI store, so
+  the other Craft apps and the launcher use the same folder. Models already installed are never moved, copied or
+  deleted: they keep working from where they are. `models.reset_folder` goes back to the default folder. Both
+  report what `models.folder` does, and both are refused while a download is running.
 
 Their events are `job_changed`, `result_ready`, `result_released` and `models_changed`.
 

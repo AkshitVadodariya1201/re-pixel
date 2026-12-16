@@ -3,8 +3,9 @@
 //! gives what the runner gives directly. Skips with a reason when the file is missing; `REPIXEL_MODELS_REQUIRED=1`
 //! makes that a failure.
 
-use repixel_inference::{Inference, TilePoll, UpscaleModel, UpscaleStatus};
+use repixel_inference::{Downloadable, Inference, TilePoll, UpscaleModel, UpscaleStatus};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 fn checkpoint() -> Option<PathBuf> {
@@ -54,6 +55,63 @@ fn an_installed_checkpoint_makes_the_role_ready_and_runs_tiles() {
     // Installing again keeps the binding and the file.
     let again = inference.install_upscaler(&pth).unwrap();
     assert!(!again.bound, "a role already bound is left as it is");
+}
+
+/// A download goes into the models folder chosen in the shared store, and the model runs from there. The General
+/// model's two published checkpoints are put in the chosen folder first, so the download finds them and fetches
+/// nothing; its cancel flag is set, so a fetch from anywhere else would stop before connecting.
+#[test]
+fn a_download_lands_in_the_chosen_folder_and_runs_from_there() {
+    let (Some(pth), Some(weak)) = (checkpoint(), cached("realesr-general-wdn-x4v3-pth/realesr-general-wdn-x4v3.pth")) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let inference = Inference::with_store(dir.path().join("ai").join("connections.json")).unwrap();
+    let chosen = dir.path().join("big disk").join("AI models");
+    inference.set_models_folder(&chosen).unwrap();
+    let published = chosen.join(repixel_inference::WEIGHTS_FOLDER);
+    std::fs::create_dir_all(&published).unwrap();
+    for file in [&pth, &weak] {
+        std::fs::copy(file, published.join(file.file_name().unwrap())).unwrap();
+    }
+    let cancel = AtomicBool::new(true);
+    inference.download(Downloadable::Upscaler(UpscaleModel::General), false, &cancel, &mut |_, _| {}).unwrap();
+    assert!(published.join(repixel_inference::WEIGHTS_FILE).is_file(), "converted into the chosen folder");
+    let default = inference.models_folder().unwrap().default;
+    assert!(!default.join(repixel_inference::WEIGHTS_FOLDER).join(repixel_inference::WEIGHTS_FILE).exists(), "nothing in the default folder");
+    assert!(inference.denoise_available(), "the weak-denoise weights were converted beside it");
+    assert!(inference.installed_elsewhere().unwrap().is_empty(), "it runs from the folder models go into");
+    let (w, h) = (24u32, 16u32);
+    let rgb: Vec<u8> = (0..w * h * 3).map(|i| (i * 37 % 251) as u8).collect();
+    let TilePoll::Done { width, .. } = wait(inference.start_tile(rgb, w, h).unwrap()) else { panic!("the tile did not finish") };
+    assert_eq!(width, w * 4, "it runs from the chosen folder");
+}
+
+/// A model installed before the folder changed stays where it is and keeps working, is listed as used from another
+/// folder, and is not downloaded or installed a second time into the new folder.
+#[test]
+fn a_model_in_the_earlier_folder_keeps_working_and_is_not_kept_twice() {
+    let Some(pth) = checkpoint() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let inference = Inference::with_store(dir.path().join("ai").join("connections.json")).unwrap();
+    let first = inference.install_upscaler(&pth).unwrap();
+    let chosen = dir.path().join("big disk");
+    inference.set_models_folder(&chosen).unwrap();
+    assert!(matches!(inference.upscale_status(), UpscaleStatus::Ready { .. }), "still ready: {:?}", inference.upscale_status());
+    let elsewhere = inference.installed_elsewhere().unwrap();
+    assert!(
+        elsewhere.iter().any(|m| m.what == Downloadable::Upscaler(UpscaleModel::General) && m.file == first.weights && m.bytes > 0),
+        "listed where it is: {elsewhere:?}"
+    );
+    let general = Downloadable::Upscaler(UpscaleModel::General);
+    assert!(inference.check_download(general).is_err_and(|e| e.to_string().contains("another models folder")));
+    let cancel = AtomicBool::new(true);
+    assert!(inference.download(general, false, &cancel, &mut |_, _| {}).is_err_and(|e| e.to_string().contains("another models folder")));
+    assert!(inference.install_upscaler(&pth).is_err_and(|e| e.to_string().contains("another models folder")));
+    assert!(!chosen.join(repixel_inference::WEIGHTS_FOLDER).join(repixel_inference::WEIGHTS_FILE).exists(), "no second copy");
+    assert!(first.weights.is_file(), "the first copy is untouched");
+    // Back in the folder it is in, it is in its place again.
+    inference.use_default_models_folder().unwrap();
+    assert!(inference.installed_elsewhere().unwrap().is_empty());
+    assert!(inference.check_download(general).is_ok());
 }
 
 /// The web-photo file installs as its own tool: that tool is ready and runs tiles through the shared client, and

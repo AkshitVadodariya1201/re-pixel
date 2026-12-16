@@ -168,6 +168,17 @@ enum ModelsCmd {
         #[arg(value_enum)]
         model: DownloadArg,
     },
+    /// The folder models download and install into. With a folder, models go there from now on (it is made when it
+    /// is not there); with --default, they go to the default folder again. The choice is shared with the other Craft
+    /// apps. Models already installed stay where they are and keep working from there.
+    Folder {
+        /// The folder to download and install models into.
+        #[arg(value_name = "DIR", conflicts_with = "default")]
+        folder: Option<PathBuf>,
+        /// Go back to the default folder.
+        #[arg(long)]
+        default: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -313,6 +324,16 @@ fn main() -> ExitCode {
         Cmd::Models { command: ModelsCmd::Status } => vec![Ok(Command::ModelsStatus)],
         Cmd::Models { command: ModelsCmd::Install { file } } => vec![Ok(Command::ModelsInstall { path: file })],
         Cmd::Models { command: ModelsCmd::Terms { model } } => vec![Ok(Command::ModelsTerms { model: model.into() })],
+        Cmd::Models { command: ModelsCmd::Folder { folder: None, default: false } } => vec![Ok(Command::ModelsFolder)],
+        Cmd::Models { command: ModelsCmd::Folder { default: true, .. } } => vec![Ok(Command::ModelsResetFolder)],
+        Cmd::Models { command: ModelsCmd::Folder { folder: Some(folder), .. } } => match std::path::absolute(&folder) {
+            // A folder given from here is taken from the current folder.
+            Ok(path) => vec![Ok(Command::ModelsSetFolder { path })],
+            Err(e) => {
+                eprintln!("repixel-cli: {}: {e}", folder.display());
+                return ExitCode::from(2);
+            }
+        },
         Cmd::Models { command: ModelsCmd::Download { model, accept_terms: false, accept_unread_card } } => {
             // The terms first, then the refusal that says how to accept them.
             vec![Ok(Command::ModelsTerms { model: model.into() }), Ok(Command::ModelsDownload { model: model.into(), accept_terms: false, accept_unread_card })]
@@ -650,6 +671,23 @@ fn text(outcome: &repixel_engine::Outcome) -> String {
         Outcome::Installed { model, bound: false, .. } => format!("installed {model}; upscaling keeps the model already chosen"),
         Outcome::FacesInstalled { model, bound: true } => format!("installed {model}; face restoration uses it"),
         Outcome::FacesInstalled { model, bound: false } => format!("installed {model}; face restoration keeps the model already chosen"),
+        Outcome::ModelsFolder { folder, default, chosen, missing, elsewhere } => {
+            let mut lines = vec![match (chosen, missing) {
+                (true, false) => format!("models go into {} (chosen; the other Craft apps use it too)", folder.display()),
+                (true, true) => {
+                    format!("models go into {}, which is not there now: downloads and installs wait until its drive is connected", folder.display())
+                }
+                (false, _) => format!("models go into {} (the default)", folder.display()),
+            }];
+            if *chosen {
+                lines.push(format!("the default is {}", default.display()));
+            }
+            if !elsewhere.is_empty() {
+                lines.push("used from another folder, where they stay:".to_owned());
+                lines.extend(elsewhere.iter().map(|m| format!("  {} ({}): {}", m.model.to_lowercase(), size(m.bytes), m.folder.display())));
+            }
+            lines.join("\n")
+        }
         Outcome::Terms { files, bytes, needs } => {
             let mut lines = vec![format!("downloads {} from its publishers:", size(*bytes))];
             for f in files {
@@ -695,7 +733,12 @@ fn availability(a: &repixel_engine::Availability) -> String {
 /// What installing a large model needs, what this computer has, and how long the model typically takes.
 fn describe_needs(needs: &repixel_engine::Needs) -> Vec<String> {
     let gb = |bytes: u64| format!("{:.1} GB", bytes as f64 / 1e9);
-    let free = needs.disk_free.map_or_else(String::new, |f| format!(" ({} free)", gb(f)));
+    let free = match (&needs.folder, needs.disk_free) {
+        (Some(folder), Some(f)) => format!(" on the disk that holds {} ({} free)", folder.display(), gb(f)),
+        (Some(folder), None) => format!(" on the disk that holds {}", folder.display()),
+        (None, Some(f)) => format!(" ({} free)", gb(f)),
+        (None, None) => String::new(),
+    };
     let mut lines = match needs.card_memory {
         // A PC: the card's own memory and the PC's. Memory as it is sold, whole gigabytes to the nearest.
         Some(card_memory) => {

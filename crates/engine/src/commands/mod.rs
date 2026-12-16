@@ -194,6 +194,17 @@ pub enum Command {
     /// Chooses which model "Photo" runs: the detailed one (recommended) or the faster one, for every image.
     #[serde(rename = "models.set_photo_version")]
     ModelsSetPhotoVersion { version: PhotoVersion },
+    /// Reports the folder models download and install into, the default one, and the models used from another folder.
+    #[serde(rename = "models.folder")]
+    ModelsFolder,
+    /// Makes `path` (a full path; made when it is not there) the folder models download and install into. The choice
+    /// is kept in the shared AI store, so the other Craft apps use the same folder. Models already installed stay where
+    /// they are and keep working from there.
+    #[serde(rename = "models.set_folder")]
+    ModelsSetFolder { path: PathBuf },
+    /// Goes back to the default models folder. Models in the folder chosen before stay there and keep working.
+    #[serde(rename = "models.reset_folder")]
+    ModelsResetFolder,
     /// Sets the viewport's comparison mode.
     #[serde(rename = "view.set_comparison")]
     ViewSetComparison { mode: ComparisonMode },
@@ -521,6 +532,27 @@ pub const COMMANDS: &[CommandInfo] = &[
         needs_selection: false,
     },
     CommandInfo {
+        id: "models.folder",
+        summary: "Report the folder models download and install into, the default one, and the models used from another folder",
+        kind: CommandKind::Query,
+        args: None,
+        needs_selection: false,
+    },
+    CommandInfo {
+        id: "models.set_folder",
+        summary: "Choose the folder models download and install into, shared with the other Craft apps; installed models stay where they are",
+        kind: CommandKind::Change,
+        args: Some(r#"{"path": "<full path of a folder>"}"#),
+        needs_selection: false,
+    },
+    CommandInfo {
+        id: "models.reset_folder",
+        summary: "Go back to the default models folder; models in the folder chosen before stay there and keep working",
+        kind: CommandKind::Change,
+        args: None,
+        needs_selection: false,
+    },
+    CommandInfo {
         id: "models.status",
         summary: "Report whether AI upscaling can run, and why not when it cannot",
         kind: CommandKind::Query,
@@ -573,6 +605,9 @@ impl Command {
             Command::ModelsDownload { .. } => "models.download",
             Command::ModelsTerms { .. } => "models.terms",
             Command::ModelsSetPhotoVersion { .. } => "models.set_photo_version",
+            Command::ModelsFolder => "models.folder",
+            Command::ModelsSetFolder { .. } => "models.set_folder",
+            Command::ModelsResetFolder => "models.reset_folder",
             Command::ViewSetComparison { .. } => "view.set_comparison",
             Command::EnhanceSetCreativity { .. } => "enhance.set_creativity",
             Command::EnhanceEstimate => "enhance.estimate",
@@ -662,6 +697,21 @@ pub enum Outcome {
         #[serde(skip_serializing_if = "Option::is_none")]
         needs: Option<Needs>,
     },
+    /// Where models download and install to.
+    ModelsFolder {
+        /// The folder new downloads and installs go into.
+        folder: PathBuf,
+        /// The folder they go into when none is chosen.
+        default: PathBuf,
+        /// Whether `folder` was chosen in place of the default (in the shared AI store, so the other Craft apps use it
+        /// too).
+        chosen: bool,
+        /// Whether the chosen folder is missing now (its drive not connected): downloads and installs are refused until
+        /// it is back.
+        missing: bool,
+        /// Models RePixel runs from another folder, where they stay.
+        elsewhere: Vec<ModelElsewhere>,
+    },
 }
 
 /// What installing a large model needs of this computer, what it has, and how long the model typically takes.
@@ -672,6 +722,9 @@ pub struct Needs {
     /// The free disk now on the disk that holds the models, where it can be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disk_free: Option<u64>,
+    /// The models folder on that disk: the one models go into now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
     /// The memory the model needs, in bytes.
     pub memory: u64,
     /// This computer's memory, where it can be read.
@@ -740,6 +793,17 @@ pub struct Skipped {
     pub reason: String,
 }
 
+/// A model RePixel runs from a folder other than the one models go into now. It stays there and keeps working.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelElsewhere {
+    /// The model's name ("Fine detail", "Faces").
+    pub model: String,
+    /// The folder its file is in.
+    pub folder: PathBuf,
+    /// The size of that file, in bytes.
+    pub bytes: u64,
+}
+
 /// Whether an AI operation can run now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "status")]
@@ -798,6 +862,9 @@ mod tests {
             Command::ModelsDownload { model: DownloadModel::Faces, accept_terms: true, accept_unread_card: false },
             Command::ModelsTerms { model: DownloadModel::Faces },
             Command::ModelsSetPhotoVersion { version: PhotoVersion::Faster },
+            Command::ModelsFolder,
+            Command::ModelsSetFolder { path: PathBuf::from("/Volumes/Big/AI models") },
+            Command::ModelsResetFolder,
             Command::ViewSetComparison { mode: ComparisonMode::Split },
         ]
     }

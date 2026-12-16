@@ -23,7 +23,9 @@ mod jobs;
 pub mod services;
 pub mod state;
 
-pub use commands::{Availability, COMMANDS, Command, CommandInfo, CommandKind, DownloadModel, FileTerms, Needs, Outcome, SaveTo, Skipped, UnreadCard};
+pub use commands::{
+    Availability, COMMANDS, Command, CommandInfo, CommandKind, DownloadModel, FileTerms, ModelElsewhere, Needs, Outcome, SaveTo, Skipped, UnreadCard,
+};
 pub use engine::{DEFAULT_RESULT_BUDGET, Engine};
 pub use error::EngineError;
 pub use events::Event;
